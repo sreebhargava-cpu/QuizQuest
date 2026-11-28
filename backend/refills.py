@@ -9,15 +9,17 @@ from datetime import date
 
 import httpx
 
-from backend.ai import BatchPipeline, OpenAIProvider
+from backend.ai import BatchPipeline
+from backend.providers import create_provider, provider_configured, provider_name, setup_message
 from quizquest.worlds import WORLD_BY_ID
 
 
 class RefillService:
     def __init__(self, db, provider_factory=None):
         self.db = db
-        self.provider_factory = provider_factory or OpenAIProvider
-        self.configured = provider_factory is not None or bool(os.getenv("OPENAI_API_KEY"))
+        self.provider_factory = provider_factory or create_provider
+        self.configured = provider_factory is not None or provider_configured()
+        self.provider = "custom" if provider_factory is not None else provider_name()
         self.stop_event = threading.Event()
         self.thread = None
 
@@ -39,7 +41,7 @@ class RefillService:
 
     def queue(self, world, difficulty, age):
         if not self.configured:
-            return {"state": "unconfigured", "error": "Set OPENAI_API_KEY on your QuizQuest backend to enable new AI questions."}
+            return {"state": "unconfigured", "error": setup_message()}
         now = time.time()
         with self.db.connect(write=True) as conn:
             # Heartbeats make crashed-worker recovery possible without losing approved content.
@@ -89,7 +91,7 @@ class RefillService:
             row = conn.execute("SELECT * FROM refill_jobs WHERE state='queued' ORDER BY created_at LIMIT 1").fetchone()
             if not row:
                 return False
-            limit = int(os.getenv("QUIZQUEST_DAILY_BATCH_LIMIT", "100"))
+            limit = int(os.getenv("QUIZQUEST_DAILY_BATCH_LIMIT", "0" if self.provider == "ollama" else "100"))
             day = date.today().isoformat()
             conn.execute("INSERT OR IGNORE INTO generation_budget(day) VALUES(?)", (day,))
             used = conn.execute("SELECT batches FROM generation_budget WHERE day=?", (day,)).fetchone()[0]
@@ -103,15 +105,18 @@ class RefillService:
             provider = self.provider_factory()
             pipeline = BatchPipeline(self.db, provider)
             pipeline.heartbeat = lambda: self.heartbeat(row["id"])
-            report = pipeline.refill(world=row["world"], difficulty=row["difficulty"], age=row["age"], size=max(1, min(16, int(os.getenv("QUIZQUEST_BATCH_SIZE", "8")))), auto_approve=os.getenv("QUIZQUEST_HUMAN_REVIEW", "0") != "1")
+            provider.heartbeat = pipeline.heartbeat
+            report = pipeline.refill(world=row["world"], difficulty=row["difficulty"], age=row["age"], size=max(1, min(16, int(os.getenv("QUIZQUEST_BATCH_SIZE", "5" if self.provider == "ollama" else "8")))), auto_approve=os.getenv("QUIZQUEST_HUMAN_REVIEW", "0") != "1")
             error = None
             if not report["approved"]:
                 error = "No fresh questions passed all checks. Retry a new research round, or review pending questions if human review is enabled."
             with self.db.connect(write=True) as conn:
                 conn.execute("UPDATE refill_jobs SET state=?,report=?,error=?,updated_at=? WHERE id=? AND state='running'", ("ready" if report["approved"] else "failed", json.dumps({k: report[k] for k in ("approved", "pending", "rejected")}), error, time.time(), row["id"]))
         except Exception as exc:
-            error = "AI generation is temporarily unavailable. Check the backend API key, model access, quota, and connection. Cached unseen questions are still playable."
-            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+            error = setup_message() if self.provider == "ollama" else "AI generation is temporarily unavailable. Check model access, API quota, and connection. Cached unseen questions remain playable."
+            if self.provider == "ollama" and isinstance(exc, ValueError):
+                error = str(exc)[:400]
+            if self.provider != "ollama" and isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
                 error = "The AI provider quota or rate limit was reached. Check backend billing or retry later."
             with self.db.connect(write=True) as conn:
                 conn.execute("UPDATE refill_jobs SET state='failed',error=?,updated_at=? WHERE id=? AND state='running'", (error, time.time(), row["id"]))

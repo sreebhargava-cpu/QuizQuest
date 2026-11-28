@@ -78,7 +78,7 @@ class QuestionStreamClient:
         with self.engine.db.connect() as conn:
             return sum(row["world"] in worlds for row in self.engine._eligible(conn, self.player_id))
 
-    def refill(self, worlds, difficulty=1, desired=5, wait=True, progress=lambda message: None, cancelled=lambda: False, timeout=300):
+    def refill(self, worlds, difficulty=1, desired=5, wait=True, progress=lambda message: None, cancelled=lambda: False, timeout=900):
         identity = self.identity()
         try:
             self.sync_seen(identity)
@@ -94,7 +94,7 @@ class QuestionStreamClient:
             batch = self.request("POST", "/v1/stream", {"worlds": worlds, "difficulty": difficulty, "desired": desired}, identity["token"])
             added += self.import_questions(batch["questions"])
             if wait and not batch.get("configured", False):
-                raise ValueError("Set OPENAI_API_KEY on your QuizQuest backend to enable fresh AI questions. Already cached unseen questions can still be played.")
+                raise ValueError((batch.get("refill") or {}).get("error") or "Start the free local AI backend with Ollama, then retry. Cached unseen questions remain playable.")
             if self.available(worlds) >= desired:
                 return added
             job = batch.get("refill") or {}
@@ -141,7 +141,7 @@ class AIRefiller(QThread):
                 self.loaded.emit(count)
         except (httpx.HTTPError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
             if not self.isInterruptionRequested():
-                message = str(exc) if isinstance(exc, ValueError) else "Could not reach the AI backend. Start it with OPENAI_API_KEY configured, then check its address in Settings. Existing unseen AI questions remain playable."
+                message = str(exc) if isinstance(exc, ValueError) else "Could not reach the AI backend. Start scripts/start_free.ps1 for free local AI, then check the backend address in Settings. Existing unseen AI questions remain playable."
                 self.failed.emit(message)
         finally:
             if client:

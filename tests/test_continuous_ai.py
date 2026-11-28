@@ -186,6 +186,7 @@ def test_client_imports_on_demand_and_syncs_only_new_exposures(tmp_path):
 
 def test_missing_key_never_falls_back_to_fixed_questions(tmp_path, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("QUIZQUEST_AI_PROVIDER", "openai")
     with TestClient(create_app(tmp_path / "api.db", demo=False, auto_worker=False)) as api:
         p = api.post("/v1/players", json={}).json()
         batch = api.post("/v1/stream", json={"worlds": ["space"]}, headers={"Authorization": "Bearer " + p["token"]}).json()

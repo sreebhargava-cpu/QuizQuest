@@ -508,10 +508,10 @@ class MainWindow(QMainWindow):
         frame, inside = card(); inside.addWidget(label("A comfortable adventure", "section"))
         sound = QCheckBox("Play an answer sound"); sound.setChecked(self.engine.setting("sound", False)); sound.toggled.connect(lambda value: self.engine.set_setting("sound", value)); inside.addWidget(sound)
         motion = QCheckBox("Reduce motion"); motion.setChecked(self.engine.setting("reduced_motion", False)); motion.toggled.connect(lambda value: self.engine.set_setting("reduced_motion", value)); inside.addWidget(motion); layout.addWidget(frame)
-        frame, inside = card(); inside.addWidget(label("Your AI question engine", "section")); inside.addWidget(label("Connect once. AI discovers new facts, checks answers, and refills unseen questions automatically while you play. The model API key stays on the backend.", "subtitle", True))
+        frame, inside = card(); inside.addWidget(label("Your free local AI engine", "section")); inside.addWidget(label("Ollama runs the AI on your computer, with no API charges. It discovers facts from public learning sources, checks answers, and refills unseen questions while you play.", "subtitle", True))
         self.backend_url = QLineEdit(self.engine.setting("backend_url", "http://127.0.0.1:8000")); self.backend_url.setPlaceholderText("https://your-quizquest-backend.example"); inside.addWidget(self.backend_url)
         self.download_button = button("Connect AI && prepare questions", self.download_pack, "primary"); inside.addWidget(self.download_button)
-        self.pack_status = label("Start your backend with OPENAI_API_KEY configured. Only connect to a server you trust.", "muted", True); inside.addWidget(self.pack_status); layout.addWidget(frame)
+        self.pack_status = label("Run scripts/start_free.ps1 to set up and launch free local AI. Only connect to a backend you trust.", "muted", True); inside.addWidget(self.pack_status); layout.addWidget(frame)
         frame, inside = card(); inside.addWidget(label("Your progress belongs to you", "section")); inside.addWidget(label("Scores and your nickname stay on this computer. The AI backend remembers an anonymous explorer token, learning age, and seen question IDs to keep refills fresh. No real name or email is needed.", "subtitle", True)); inside.addWidget(button("Export my progress…", self.export_progress)); layout.addWidget(frame); layout.addStretch()
 
     def save_nickname(self):

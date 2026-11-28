@@ -20,7 +20,7 @@ def main():
     args = parser.parse_args()
     service = RefillService(Database())
     if not service.configured:
-        parser.error("Set OPENAI_API_KEY in the backend .env file first")
+        parser.error("Configure the AI provider. Free local mode uses QUIZQUEST_AI_PROVIDER=ollama; no API key is needed.")
     job = service.queue(args.world, args.difficulty, args.age) if args.world else None
     while True:
         worked = service.run_once()

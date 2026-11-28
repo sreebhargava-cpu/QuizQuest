@@ -65,7 +65,7 @@ def create_app(db_path=None, *, demo=None, provider_factory=None, auto_worker=No
         finally:
             app.state.refills.stop()
 
-    app = FastAPI(title="QuizQuest", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="QuizQuest", version="0.3.0", lifespan=lifespan)
 
     def engine(request: Request):
         return request.app.state.engine
@@ -89,7 +89,7 @@ def create_app(db_path=None, *, demo=None, provider_factory=None, auto_worker=No
 
     @app.get("/health")
     def health(request: Request):
-        return {"status": "ok", "version": "0.2.0", "ai_configured": request.app.state.refills.configured}
+        return {"status": "ok", "version": "0.3.0", "ai_configured": request.app.state.refills.configured, "ai_provider": request.app.state.refills.provider}
 
     @app.post("/v1/players", status_code=201)
     def new_player(body: NewPlayer, request: Request):
