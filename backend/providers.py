@@ -20,7 +20,7 @@ def setup_message():
     if provider_name() == "openai":
         return "Set OPENAI_API_KEY on the backend, or select QUIZQUEST_AI_PROVIDER=ollama for free local AI."
     if provider_name() == "hybrid":
-        return "Hybrid mode needs local Ollama and nomic-embed-text. Run scripts/start_free.ps1 -Hybrid. Set OPENAI_API_KEY in the backend .env to enable cloud generation; without it generation stays local."
+        return "Hybrid mode needs local Ollama. Run scripts/start_free.ps1 -Hybrid. For a free cloud account, set QUIZQUEST_CLOUD_PROVIDER=groq and GROQ_API_KEY in .env. Without the selected cloud key, generation stays local."
     return "Set QUIZQUEST_AI_PROVIDER to ollama (free local), hybrid (cloud with local fallback), or openai (paid API)."
 
 

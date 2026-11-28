@@ -101,6 +101,7 @@ def test_login_job_survives_worker_restart_and_failure_keeps_starter_playable(tm
 
 
 def hybrid_fakes(monkeypatch, *, failure=None):
+    monkeypatch.setenv("QUIZQUEST_CLOUD_PROVIDER", "openai")
     monkeypatch.setenv("QUIZQUEST_AI_PROVIDER", "hybrid")
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
     monkeypatch.setenv("QUIZQUEST_CLOUD_DAILY_BATCH_LIMIT", "1")

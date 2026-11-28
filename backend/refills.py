@@ -12,6 +12,7 @@ import httpx
 from backend.ai import BatchPipeline
 from backend.hybrid_ai import CloudUnavailable, HybridProvider
 from backend.login_refills import LoginRefills
+from backend.groq_ai import cloud_key_available
 from backend.providers import create_provider, provider_configured, provider_name, setup_message
 from quizquest.worlds import WORLD_BY_ID
 
@@ -115,7 +116,7 @@ class RefillService:
             conn.execute("UPDATE refill_jobs SET state='running',updated_at=? WHERE id=?", (now, row["id"]))
             conn.execute("UPDATE generation_budget SET batches=batches+1 WHERE day=?", (day,))
             cloud_allowed = False
-            if self.provider == "hybrid" and os.getenv("OPENAI_API_KEY", "").strip():
+            if self.provider == "hybrid" and cloud_key_available():
                 # Reserve atomically before network calls. The cap counts attempts,
                 # including failures, and never stops free local generation.
                 cloud_limit = max(0, int(os.getenv("QUIZQUEST_CLOUD_DAILY_BATCH_LIMIT", "10")))

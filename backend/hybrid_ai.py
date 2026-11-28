@@ -1,10 +1,9 @@
 """Explicit cloud-first batches with local embeddings and a local fallback."""
-import os
-
 import httpx
 
 from backend.ai import OpenAIProvider
 from backend.local_ai import OllamaProvider
+from backend.groq_ai import GroqProvider, cloud_provider_name, cloud_key_available
 
 
 class CloudUnavailable(RuntimeError):
@@ -14,7 +13,11 @@ class CloudUnavailable(RuntimeError):
 class HybridProvider:
     def __init__(self):
         self.local = OllamaProvider()
-        self.cloud = OpenAIProvider() if os.getenv("OPENAI_API_KEY", "").strip() else None
+        name = cloud_provider_name()
+        if name not in ("openai", "groq"):
+            self.local.close()
+            raise ValueError("Set QUIZQUEST_CLOUD_PROVIDER to groq or openai.")
+        self.cloud = (GroqProvider() if name == "groq" else OpenAIProvider()) if cloud_key_available() else None
         self.cloud_enabled = self.cloud is not None
         # Always use one vector space, including when a batch falls back halfway.
         self.embedding_model = self.local.embedding_model

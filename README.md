@@ -26,7 +26,11 @@ The standalone Windows game in `QuizQuest-Windows.zip` can connect to that same 
 
 ## Use cloud and Ollama together
 
-Copy `.env.example` to `.env` if you do not already have one. Set `OPENAI_API_KEY` in that local file, then launch:
+**For a free cloud account, use Groq Free.** Create a key at [Groq Console](https://console.groq.com/keys) and set `QUIZQUEST_CLOUD_PROVIDER=groq` and `GROQ_API_KEY` in `.env`. The default Groq model is `openai/gpt-oss-20b`, hosted by Groq; it does not need an OpenAI account or subscription. Keep the Groq account on its Free tier. Free service has [request/token limits](https://console.groq.com/docs/rate-limits); selecting a free model name cannot enforce the account's billing tier. QuizQuest never upgrades accounts. Groq quota/connection failures fall back to local Ollama and never try a paid OpenAI key.
+
+Groq uses the existing Wikipedia research/evidence extraction and Complete the discovery pipeline, with its cloud API handling structured text calls. Source searches and local embeddings do not receive the API key. Local Ollama remains available for fallback. Run the same launcher with `-Hybrid` after configuring the key.
+
+Copy `.env.example` to `.env` if you do not already have one. Set the selected provider's key in that local file, then launch:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/start_free.ps1 -Hybrid
@@ -34,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File scripts/start_free.ps1 -Hybrid
 
 Stop a running QuizQuest backend before changing modes; the launcher refuses to reuse a backend with a different provider. `.env` is ignored by Git. Keep the key on the backend rather than entering it in the desktop or chat. For manual startup, set `QUIZQUEST_AI_PROVIDER=hybrid` in `.env` and start the backend normally.
 
-Hybrid mode uses OpenAI for source research, question writing, independent validation, and semantic judging. Embeddings always use local Ollama so cloud and local questions share one vector space. On a cloud transport/API error (including authentication, quota, or rate-limit errors), the worker restarts source discovery locally, preserving already approved questions. A content rejection does not cause a second validator to retry that candidate. Without a key, hybrid stays local. Local Ollama must remain available even while cloud generation is working.
+Hybrid mode uses the explicitly selected cloud provider for research, question writing, independent validation, and semantic judging. Embeddings always use local Ollama so cloud and local questions share one vector space. On a cloud transport/API error (including authentication, quota, or rate-limit errors), the worker restarts source discovery locally, preserving already approved questions. A content rejection does not cause a second validator to retry that candidate. Without the selected key, hybrid stays local even if another provider's key exists. Local Ollama must remain available even while cloud generation is working. OpenAI is an optional paid choice: set `QUIZQUEST_CLOUD_PROVIDER=openai` and `OPENAI_API_KEY` explicitly to use that path.
 
 `QUIZQUEST_CLOUD_DAILY_BATCH_LIMIT=10` permits at most ten cloud batch attempts per server-local calendar day; failed attempts also count. Reaching it continues generation locally. Set it to `0` for local-only operation in hybrid mode. This is a batch-count cap, not a currency spending guarantee: research tools, tokens, and model choices affect cloud charges. The ordinary free launcher always selects Ollama, even if a key exists.
 
@@ -84,6 +88,8 @@ Exposures persist as soon as questions are shown, including abandoned questions.
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `QUIZQUEST_AI_PROVIDER` | `ollama` | Free local AI; `hybrid` cloud with local fallback; `openai` cloud only |
+| `QUIZQUEST_CLOUD_PROVIDER` | `groq` in example config | Hybrid cloud selection: Groq Free account or optional paid OpenAI; legacy code default is `openai` |
+| `GROQ_MODEL` | `openai/gpt-oss-20b` | Groq-hosted structured text model; key from Groq Console |
 | `QUIZQUEST_STARTER` | `1` | Load the 200-question starter pack; `0` for empty-pool testing |
 | `QUIZQUEST_LOGIN_REFILL` | `1` | Desktop requests 12 new approvals on launch/profile activation |
 | `QUIZQUEST_CLOUD_DAILY_BATCH_LIMIT` | `10` | Hybrid cloud attempts/day, then continue locally; `0` disables cloud |
