@@ -1,5 +1,7 @@
 import json
+import os
 import sqlite3
+import uuid
 from datetime import date
 from urllib.parse import urlparse
 
@@ -86,6 +88,7 @@ class MainWindow(QMainWindow):
         self.jobs = []
         self.pending_launch = None
         self.pending_job = None
+        self.login_message = "200 starter questions included. New questions prepare automatically each visit."
         self.ai_enabled = engine.setting("ai_enabled", not engine.db.demo)
         player = engine.setting("active_player")
         if not player:
@@ -128,6 +131,7 @@ class MainWindow(QMainWindow):
         self.refill_timer = QTimer(self)
         self.refill_timer.timeout.connect(self.prefetch)
         self.refill_timer.start(30000)
+        QTimer.singleShot(0, self.login_refresh)
 
     def enter_key(self):
         if self.current_page == "quiz" and self.feedback:
@@ -167,6 +171,8 @@ class MainWindow(QMainWindow):
 
     def show_home(self, layout):
         self.heading(layout, f"Your next discovery awaits, {self.profile['name']}.", "AI keeps your world growing. Fresh knowledge, without recycling yesterday's questions.")
+        self.login_status = label(self.login_message, "muted", True)
+        layout.addWidget(self.login_status)
         stats = QHBoxLayout(); stats.setSpacing(16)
         for title, value, detail in [("EXPLORER LEVEL", f"{self.profile['level']:02}", f"{150 - self.profile['level_xp']} XP to your next level"), ("KNOWLEDGE COLLECTED", f"{self.profile['discoveries']:02}", "Little facts. Big possibilities."), ("ADVENTURES FINISHED", f"{self.profile['quests']:02}", "Every journey counts.")]:
             frame, inside = card(margin=17); inside.setSpacing(4)
@@ -323,6 +329,29 @@ class MainWindow(QMainWindow):
         job.failed.connect(lambda message: self.refill_failed(job, message))
         job.finished.connect(lambda: self.jobs.remove(job)); job.finished.connect(job.deleteLater)
         job.start()
+
+    def login_refresh(self):
+        if not self.ai_enabled or os.getenv("QUIZQUEST_LOGIN_REFILL", "1") != "1":
+            return
+        for old_job in self.jobs:
+            if old_job.login_session:
+                old_job.requestInterruption()
+        self.login_message = "Preparing 12 fresh questions for this visit. Start playing your ready questions now."
+        if self.current_page == "home":
+            self.login_status.setText(self.login_message)
+        job = AIRefiller(self.engine, self.player_id, self.engine.setting("backend_url", "http://127.0.0.1:8000"), [], 1, 12, False, login_session=str(uuid.uuid4()))
+        self.jobs.append(job)
+        job.status.connect(lambda message: self.login_update(job, message))
+        job.loaded.connect(lambda count: self.login_update(job, f"{count} fresh questions added for this visit. Ready to explore!"))
+        job.failed.connect(lambda message: self.login_update(job, "Fresh-question preparation paused. Your ready questions are still playable. " + message))
+        job.finished.connect(lambda: self.jobs.remove(job)); job.finished.connect(job.deleteLater)
+        job.start()
+
+    def login_update(self, job, message):
+        if job.player_id == self.player_id and not job.isInterruptionRequested():
+            self.login_message = message
+            if self.current_page == "home":
+                self.login_status.setText(message)
 
     def refill_status(self, job, message):
         if job.player_id != self.player_id:
@@ -545,7 +574,7 @@ class MainWindow(QMainWindow):
         frame, inside = card(); inside.addWidget(label("A comfortable adventure", "section"))
         sound = QCheckBox("Play an answer sound"); sound.setChecked(self.engine.setting("sound", False)); sound.toggled.connect(lambda value: self.engine.set_setting("sound", value)); inside.addWidget(sound)
         motion = QCheckBox("Reduce motion"); motion.setChecked(self.engine.setting("reduced_motion", False)); motion.toggled.connect(lambda value: self.engine.set_setting("reduced_motion", value)); inside.addWidget(motion); layout.addWidget(frame)
-        frame, inside = card(); inside.addWidget(label("Your free local AI engine", "section")); inside.addWidget(label("Ollama runs the AI on your computer, with no API charges. It discovers facts from public learning sources, checks answers, and refills unseen questions while you play.", "subtitle", True))
+        frame, inside = card(); inside.addWidget(label("Your question engine", "section")); inside.addWidget(label("200 starter questions are included. Each visit prepares 12 new questions in the background. Use free local Ollama, or configure hybrid mode on the backend for cloud generation with local fallback. Cloud API usage may have charges.", "subtitle", True))
         self.backend_url = QLineEdit(self.engine.setting("backend_url", "http://127.0.0.1:8000")); self.backend_url.setPlaceholderText("https://your-quizquest-backend.example"); inside.addWidget(self.backend_url)
         self.download_button = button("Connect AI && prepare questions", self.download_pack, "primary"); inside.addWidget(self.download_button)
         self.pack_status = label("Run scripts/start_free.ps1 to set up and launch free local AI. Only connect to a backend you trust.", "muted", True); inside.addWidget(self.pack_status); layout.addWidget(frame)
@@ -558,7 +587,10 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Choose a nickname", str(exc))
 
     def switch_player(self, player_id):
+        if player_id == self.player_id:
+            return
         self.player_id = player_id; self.engine.set_setting("active_player", player_id); self.session_data = self.feedback = None; self.navigate("home")
+        self.login_refresh()
 
     def new_explorer(self):
         dialog = QDialog(self); dialog.setWindowTitle("A new explorer"); dialog.setMinimumWidth(400)

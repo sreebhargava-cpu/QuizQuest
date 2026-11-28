@@ -2,7 +2,7 @@
 
 ## Normal path
 
-The desktop is a local PySide6 game with an automatically growing question cache. It starts without the old demo bank. On adventure start, it counts locally unseen questions. If enough are ready, the adventure starts immediately. If not, an asynchronous worker shows a preparation screen while the backend researches and validates a new batch. While playing, low local stock triggers background refills. The UI never blocks on a model call.
+The desktop is a local PySide6 game with 200 authored starter questions and an automatically growing question cache. On launch or profile activation it asynchronously requests twelve new approved questions, independently of cached stock. On adventure start, it counts locally unseen questions. If enough are ready, the adventure starts immediately. If not, an asynchronous worker shows a preparation screen with partial-play controls while the backend researches and validates a new batch. While playing, low local stock also triggers background refills. The UI never blocks on a model call.
 
 The desktop creates an anonymous backend explorer once per local explorer/backend URL, stores its bearer token locally, and incrementally synchronizes question exposure IDs using a persistent row cursor. Nicknames and local scores are not transmitted. Incoming question batches are bounded, validated, and inserted transactionally. HTTPS is required except on loopback; redirects are disabled. Local IDs, concepts, and question fingerprints prevent imports from replacing prior questions or erasing history.
 
@@ -11,6 +11,8 @@ The desktop creates an anonymous backend explorer once per local explorer/backen
 There is no finite source-fact input file in the default worker path. Free local mode uses Ollama to propose a new topic, fetches real Wikipedia article excerpts through its public API, and extracts supported facts. Search queries include a world/subject anchor; title/category metadata must also match the selected world. Entertainment, fiction, and prediction pages are rejected, with a subject-specific fallback search when needed. Each fact must cite an actually retrieved article and include a supporting sentence found in that article text. Invented quotations or URLs are discarded. Topics rotate with persisted research rounds and covered concept labels guide novel discovery. Wikipedia is community-edited, so this is grounded generation rather than independent factual certification.
 
 The optional OpenAI provider instead researches facts with the Responses web-search tool, restricted to a per-world source allowlist. It is used only when explicitly selected. Local mode never falls back to it, even if an OpenAI key is present. Local generation and local embeddings require no paid API calls; internet access still supplies fresh source articles.
+
+Explicit hybrid mode uses cloud text generation/checks and local embeddings throughout. API/transport errors restart research locally without retrying a rejected cloud candidate's validation. Already approved content survives. A transactionally reserved daily cloud-attempt counter defaults to ten; exceeding it continues locally. A key alone never enables paid usage in free mode. No key is required for hybrid's local path.
 
 For local generation, the model selects a short source sentence with a literal answer appearing once, then returns three distractors and a bounded integer fact index. Code blanks the exact answer in the intact source sentence, inserts/shuffles the answer choice, maps the index to its real fact ID, and reveals the original attributed sentence as the explanation. Free questions use a four-choice Complete the discovery format. This avoids small-model wording, answer rewriting, and opaque-ID copying errors. Candidates must contain exactly four distinct options, fit question length and age bounds, and include source provenance. A separate model call checks source support, world relevance, ambiguity, answer uniqueness, and suitability. Failed or uncertain candidates do not enter the usable pool.
 
@@ -30,7 +32,9 @@ Normal gameplay excludes per-player exposures by question ID and concept ID as s
 
 The refill trigger is an explorer's unseen, age-eligible stock. It is not the global number of questions. A player who has seen the entire current world still requests a new batch even when thousands of other questions exist. Successfully generated content is never discarded simply to satisfy a fixed total bank size.
 
-The shared daily batch counter is an optional operator resource guard; zero disables the cap and is the free local default. Failed jobs have a cooldown. Foreground clients poll a durable job instead of queuing another batch on each poll. Missing local models, connection problems, invalid evidence, and provider failures preserve approved content and show a clear setup or preparation state. They do not trigger repetition, a fixed-bank fallback, or paid provider fallback. The local client permits a longer initial wait for CPU inference.
+The shared daily batch counter is an optional operator resource guard; zero disables the cap and is the local/hybrid default. Hybrid's separate cloud-attempt counter never caps local batches. Failed jobs have a cooldown. Foreground clients poll a durable job instead of queuing another batch on each poll. Missing local models, connection problems, invalid evidence, and provider failures preserve approved content and show a clear setup or preparation state. They do not trigger repetition or paid fallback in free mode.
+
+`login_refills` persists an explorer-scoped, idempotent visit key and the question row baseline at login. Starter IDs and earlier approved content never count toward its target. The scheduler rotates through unlocked worlds, shares durable jobs, and caps final candidate batches to the remaining target. New approvals still count if consumed before the top-up finishes. The server continues after the desktop closes. Failed jobs or ten unsuccessful/insufficient rounds pause the top-up without affecting play; the next visit can request another. Separate visits may benefit from the same newly approved content.
 
 ## Free local runtime
 
@@ -38,7 +42,7 @@ The setup script installs the official portable Ollama CLI and the selected mode
 
 ## Storage and migration
 
-SQLite schema version two adds `client_seen`, `refill_jobs`, and `generation_budget` while preserving version-one game data. The fixed seed bank is opt-in via `QUIZQUEST_DEMO=1`; normal initialization retires legacy seed questions from play without deleting records referenced by old attempts. New AI questions persist across sessions and restarts.
+SQLite schema version two uses additive tables for `client_seen`, `refill_jobs`, `generation_budget`, `hybrid_cloud_budget`, and `login_refills`, while preserving earlier game data. Normal initialization idempotently loads the 200 starters with retained legacy IDs. Previously auto-retired starters are restored without changing exposures or attempts. Editorially rejected entries remain rejected. `QUIZQUEST_STARTER=0` disables the base for isolated pipeline tests; `QUIZQUEST_DEMO=1` retains the original 108-question test fixture. New AI questions persist across sessions and restarts.
 
 Short-lived connections use foreign keys and WAL. `BEGIN IMMEDIATE` serializes exposure selection, answer scoring, job claims, and budget updates. Network calls happen outside these write transactions. Concurrent answer retries return previously stored feedback rather than awarding XP twice.
 
@@ -46,4 +50,4 @@ SQLite and exhaustive vector comparison suit the current deployment size. An ind
 
 ## Windows build
 
-PyInstaller dependency discovery runs with a temporarily restricted PATH to avoid collecting unrelated ICU libraries. The build restores PATH, includes third-party notices, and starts the actual executable with an isolated database and offscreen Qt. Its startup assertion requires an empty question table in AI mode, rather than the previous 108-question bank. The separate test suite covers generated-content arrival and gameplay through Qt interactions.
+PyInstaller dependency discovery runs with a temporarily restricted PATH to avoid collecting unrelated ICU libraries. The build restores PATH, includes third-party notices, and starts the actual executable with an isolated database and offscreen Qt. Its startup assertion requires 200 approved starter questions. Network login generation is disabled only for this isolated smoke test. The separate suite covers login generation and gameplay through Qt interactions.

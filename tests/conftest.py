@@ -1,6 +1,8 @@
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["QUIZQUEST_STARTER"] = "0"  # Isolate empty-pool/legacy-bank fixtures.
+os.environ["QUIZQUEST_LOGIN_REFILL"] = "0"  # GUI tests opt into network workers explicitly.
 
 import pytest
 

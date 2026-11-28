@@ -3,6 +3,7 @@ import os
 
 from backend.ai import OpenAIProvider
 from backend.local_ai import OllamaProvider
+from backend.hybrid_ai import HybridProvider
 
 
 def provider_name():
@@ -10,7 +11,7 @@ def provider_name():
 
 
 def provider_configured():
-    return provider_name() == "ollama" or (provider_name() == "openai" and bool(os.getenv("OPENAI_API_KEY")))
+    return provider_name() in ("ollama", "hybrid") or (provider_name() == "openai" and bool(os.getenv("OPENAI_API_KEY")))
 
 
 def setup_message():
@@ -18,7 +19,9 @@ def setup_message():
         return "Start the free local Ollama server and download qwen3:4b and nomic-embed-text. Run scripts/start_free.ps1 for setup and launch. No paid API key is needed."
     if provider_name() == "openai":
         return "Set OPENAI_API_KEY on the backend, or select QUIZQUEST_AI_PROVIDER=ollama for free local AI."
-    return "Set QUIZQUEST_AI_PROVIDER to ollama (free local) or openai (optional paid API)."
+    if provider_name() == "hybrid":
+        return "Hybrid mode needs local Ollama and nomic-embed-text. Run scripts/start_free.ps1 -Hybrid. Set OPENAI_API_KEY in the backend .env to enable cloud generation; without it generation stays local."
+    return "Set QUIZQUEST_AI_PROVIDER to ollama (free local), hybrid (cloud with local fallback), or openai (paid API)."
 
 
 def create_provider():
@@ -27,4 +30,6 @@ def create_provider():
         return OllamaProvider()
     if name == "openai":
         return OpenAIProvider()
+    if name == "hybrid":
+        return HybridProvider()
     raise ValueError(setup_message())

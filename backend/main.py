@@ -52,6 +52,11 @@ class Stream(BaseModel):
     desired: int = Field(default=10, ge=1, le=20)
 
 
+class LoginRefill(BaseModel):
+    session_key: str = Field(min_length=16, max_length=80, pattern=r"^[a-zA-Z0-9-]+$")
+    target: int = Field(default=12, ge=10, le=15)
+
+
 def create_app(db_path=None, *, demo=None, provider_factory=None, auto_worker=None):
     @asynccontextmanager
     async def lifespan(app):
@@ -65,7 +70,7 @@ def create_app(db_path=None, *, demo=None, provider_factory=None, auto_worker=No
         finally:
             app.state.refills.stop()
 
-    app = FastAPI(title="QuizQuest", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="QuizQuest", version="0.4.0", lifespan=lifespan)
 
     def engine(request: Request):
         return request.app.state.engine
@@ -89,7 +94,7 @@ def create_app(db_path=None, *, demo=None, provider_factory=None, auto_worker=No
 
     @app.get("/health")
     def health(request: Request):
-        return {"status": "ok", "version": "0.3.0", "ai_configured": request.app.state.refills.configured, "ai_provider": request.app.state.refills.provider}
+        return {"status": "ok", "version": "0.4.0", "ai_configured": request.app.state.refills.configured, "ai_provider": request.app.state.refills.provider}
 
     @app.post("/v1/players", status_code=201)
     def new_player(body: NewPlayer, request: Request):
@@ -132,6 +137,19 @@ def create_app(db_path=None, *, demo=None, provider_factory=None, auto_worker=No
         if not job:
             raise HTTPException(404, "Refill job not found")
         return job
+
+    @app.post("/v1/me/login-refills")
+    def login_refill(body: LoginRefill, request: Request, pid=Depends(player)):
+        return request.app.state.refills.logins.start(pid, body.session_key, body.target)
+
+    @app.get("/v1/me/login-refills/{refill_id}")
+    def login_progress(refill_id: str, request: Request, pid=Depends(player)):
+        service = request.app.state.refills.logins
+        service.advance()
+        result = service.progress(pid, refill_id)
+        if not result:
+            raise HTTPException(404, "Login refill not found")
+        return result
 
     @app.get("/v1/sessions/{session_id}")
     def session(session_id: str, request: Request, pid=Depends(player)):

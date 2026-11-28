@@ -150,6 +150,7 @@ class BatchPipeline:
     def refill(self, facts=None, size=8, target=None, *, world="space", difficulty=1, age=10, auto_approve=True):
         run_id = str(uuid.uuid4())
         report = {"approved": 0, "pending": 0, "rejected": 0, "skipped": 0, "notes": []}
+        self.report = report
         with self.db.connect(write=True) as conn:
             conn.execute("INSERT INTO generation_runs(id,status) VALUES(?,'running')", (run_id,))
             used = {r[0] for r in conn.execute("SELECT concept_id FROM questions")}

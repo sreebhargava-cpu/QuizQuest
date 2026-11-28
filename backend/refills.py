@@ -10,6 +10,8 @@ from datetime import date
 import httpx
 
 from backend.ai import BatchPipeline
+from backend.hybrid_ai import CloudUnavailable, HybridProvider
+from backend.login_refills import LoginRefills
 from backend.providers import create_provider, provider_configured, provider_name, setup_message
 from quizquest.worlds import WORLD_BY_ID
 
@@ -22,6 +24,7 @@ class RefillService:
         self.provider = "custom" if provider_factory is not None else provider_name()
         self.stop_event = threading.Event()
         self.thread = None
+        self.logins = LoginRefills(self)
 
     def stock(self, player_id, worlds, age, difficulty=1):
         with self.db.connect() as conn:
@@ -93,6 +96,7 @@ class RefillService:
                 raise RuntimeError("Generation lease expired")
 
     def run_once(self):
+        self.logins.advance()
         with self.db.connect(write=True) as conn:
             now = time.time()
             conn.execute("UPDATE refill_jobs SET state='failed',error='Worker lease expired.',updated_at=? WHERE state='running' AND updated_at<?", (now, now - 600))
@@ -101,7 +105,7 @@ class RefillService:
             row = conn.execute("SELECT * FROM refill_jobs WHERE state='queued' ORDER BY created_at LIMIT 1").fetchone()
             if not row:
                 return False
-            limit = int(os.getenv("QUIZQUEST_DAILY_BATCH_LIMIT", "0" if self.provider == "ollama" else "100"))
+            limit = int(os.getenv("QUIZQUEST_DAILY_BATCH_LIMIT", "0" if self.provider in ("ollama", "hybrid") else "100"))
             day = date.today().isoformat()
             conn.execute("INSERT OR IGNORE INTO generation_budget(day) VALUES(?)", (day,))
             used = conn.execute("SELECT batches FROM generation_budget WHERE day=?", (day,)).fetchone()[0]
@@ -110,23 +114,49 @@ class RefillService:
                 return True
             conn.execute("UPDATE refill_jobs SET state='running',updated_at=? WHERE id=?", (now, row["id"]))
             conn.execute("UPDATE generation_budget SET batches=batches+1 WHERE day=?", (day,))
+            cloud_allowed = False
+            if self.provider == "hybrid" and os.getenv("OPENAI_API_KEY", "").strip():
+                # Reserve atomically before network calls. The cap counts attempts,
+                # including failures, and never stops free local generation.
+                cloud_limit = max(0, int(os.getenv("QUIZQUEST_CLOUD_DAILY_BATCH_LIMIT", "10")))
+                conn.execute("INSERT OR IGNORE INTO hybrid_cloud_budget(day) VALUES(?)", (day,))
+                cloud_used = conn.execute("SELECT batches FROM hybrid_cloud_budget WHERE day=?", (day,)).fetchone()[0]
+                cloud_allowed = cloud_used < cloud_limit
+                if cloud_allowed:
+                    conn.execute("UPDATE hybrid_cloud_budget SET batches=batches+1 WHERE day=?", (day,))
         provider = None
         try:
             provider = self.provider_factory()
+            if isinstance(provider, HybridProvider):
+                provider.cloud_enabled = provider.cloud_enabled and cloud_allowed
             pipeline = BatchPipeline(self.db, provider)
             pipeline.heartbeat = lambda: self.heartbeat(row["id"])
             provider.heartbeat = pipeline.heartbeat
-            report = pipeline.refill(world=row["world"], difficulty=row["difficulty"], age=row["age"], size=max(1, min(16, int(os.getenv("QUIZQUEST_BATCH_SIZE", "5" if self.provider == "ollama" else "8")))), auto_approve=os.getenv("QUIZQUEST_HUMAN_REVIEW", "0") != "1")
+            options = dict(world=row["world"], difficulty=row["difficulty"], age=row["age"], size=max(1, min(16, int(os.getenv("QUIZQUEST_BATCH_SIZE", "5" if self.provider in ("ollama", "hybrid") else "8")))), auto_approve=os.getenv("QUIZQUEST_HUMAN_REVIEW", "0") != "1")
+            options["size"] = self.logins.batch_size(row["id"], options["size"])
+            try:
+                report = pipeline.refill(**options)
+            except CloudUnavailable:
+                if not isinstance(provider, HybridProvider):
+                    raise
+                partial = pipeline.report
+                provider.cloud_enabled = False
+                # Restart source discovery locally. Never republish a failed
+                # cloud candidate by retrying its validation on a second model.
+                report = pipeline.refill(**options)
+                for key in ("approved", "pending", "rejected", "skipped"):
+                    report[key] += partial[key]
+                report["notes"] += partial["notes"]
             error = None
             if not report["approved"]:
                 error = "No fresh questions passed all checks. Retry a new research round, or review pending questions if human review is enabled."
             with self.db.connect(write=True) as conn:
                 conn.execute("UPDATE refill_jobs SET state=?,report=?,error=?,updated_at=? WHERE id=? AND state='running'", ("ready" if report["approved"] else "failed", json.dumps({k: report[k] for k in ("approved", "pending", "rejected")}), error, time.time(), row["id"]))
         except Exception as exc:
-            error = setup_message() if self.provider == "ollama" else "AI generation is temporarily unavailable. Check model access, API quota, and connection. Cached unseen questions remain playable."
-            if self.provider == "ollama" and isinstance(exc, ValueError):
+            error = setup_message() if self.provider in ("ollama", "hybrid") else "AI generation is temporarily unavailable. Check model access, API quota, and connection. Cached unseen questions remain playable."
+            if self.provider in ("ollama", "hybrid") and isinstance(exc, ValueError):
                 error = str(exc)[:400]
-            if self.provider != "ollama" and isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+            if self.provider == "openai" and isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
                 error = "The AI provider quota or rate limit was reached. Check backend billing or retry later."
             with self.db.connect(write=True) as conn:
                 conn.execute("UPDATE refill_jobs SET state='failed',error=?,updated_at=? WHERE id=? AND state='running'", (error, time.time(), row["id"]))

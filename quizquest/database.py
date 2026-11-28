@@ -28,8 +28,11 @@ class Database:
                 raise RuntimeError("This database needs a newer QuizQuest version")
             conn.executescript(SCHEMA)
             conn.execute("PRAGMA user_version = 2")
+        self.starter = not self.demo and os.getenv("QUIZQUEST_STARTER", "1") == "1"
         if self.demo:
             self.seed()
+        elif self.starter:
+            self.seed(starter=True)
         else:
             # Keep historical references intact while removing the old finite bank from play.
             with self.connect(write=True) as conn:
@@ -52,8 +55,8 @@ class Database:
         finally:
             conn.close()
 
-    def seed(self):
-        bank = json.loads(files("quizquest").joinpath("data/questions.json").read_text(encoding="utf-8"))
+    def seed(self, starter=False):
+        bank = json.loads(files("quizquest").joinpath("data/starter_questions.json" if starter else "data/questions.json").read_text(encoding="utf-8"))
         with self.connect(write=True) as conn:
             for item in bank:
                 q = Question(**item)
@@ -62,6 +65,10 @@ class Database:
                     "INSERT OR IGNORE INTO questions(id,world,concept_id,fingerprint,difficulty,payload,status) VALUES(?,?,?,?,?,?, 'approved')",
                     (q.id, q.world, q.concept_id, fingerprint(q.prompt), q.difficulty, json.dumps(asdict(q))),
                 )
+                if starter:
+                    # Restore only automatically retired legacy entries, preserving
+                    # player exposures and any deliberate editorial rejection.
+                    conn.execute("UPDATE questions SET status='approved',review_note='Bundled starter question.' WHERE id=? AND review_note='Legacy demo question; AI mode uses generated content.'", (q.id,))
 
     def question(self, conn, question_id) -> Question:
         row = conn.execute("SELECT payload FROM questions WHERE id=?", (question_id,)).fetchone()
@@ -128,4 +135,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_active_refill ON refill_jobs(world,difficu
  WHERE state IN ('queued','running');
 CREATE UNIQUE INDEX IF NOT EXISTS one_running_refill ON refill_jobs((1)) WHERE state='running';
 CREATE TABLE IF NOT EXISTS generation_budget (day TEXT PRIMARY KEY, batches INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS hybrid_cloud_budget (day TEXT PRIMARY KEY, batches INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS login_refills (
+ id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id), session_key TEXT NOT NULL,
+ target INTEGER NOT NULL, worlds TEXT NOT NULL, baseline INTEGER NOT NULL,
+ job_id TEXT REFERENCES refill_jobs(id), rounds INTEGER NOT NULL DEFAULT 0,
+ state TEXT NOT NULL DEFAULT 'queued', error TEXT, created_at REAL NOT NULL,
+ UNIQUE(player_id,session_key)
+);
 """

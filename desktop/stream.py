@@ -78,6 +78,31 @@ class QuestionStreamClient:
         with self.engine.db.connect() as conn:
             return sum(row["world"] in worlds for row in self.engine._eligible(conn, self.player_id))
 
+    def login_refill(self, session_key, progress=lambda message: None, cancelled=lambda: False):
+        identity = self.identity()
+        try:
+            self.sync_seen(identity)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 401:
+                raise
+            self.engine.set_setting(self.identity_key, None)
+            identity = self.identity()
+            self.sync_seen(identity)
+        state = self.request("POST", "/v1/me/login-refills", {"session_key": session_key, "target": 12}, identity["token"])
+        while not cancelled():
+            self.import_questions(state["questions"])
+            progress(f"{state['generated']} / {state['target']} new questions prepared for this visit. Your starter questions are ready to play.")
+            if state["state"] == "ready":
+                return state["generated"]
+            if state["state"] == "failed":
+                raise ValueError(state.get("error") or "New questions could not finish. Your starter questions remain playable.")
+            for _ in range(8):
+                if cancelled():
+                    return state["generated"]
+                time.sleep(.25)
+            state = self.request("GET", "/v1/me/login-refills/" + state["id"], token=identity["token"])
+        return 0
+
     def refill(self, worlds, difficulty=1, desired=5, wait=True, progress=lambda message: None, cancelled=lambda: False, timeout=900):
         identity = self.identity()
         try:
@@ -134,16 +159,20 @@ class AIRefiller(QThread):
     failed = Signal(str)
     status = Signal(str)
 
-    def __init__(self, engine, player_id, url, worlds, difficulty, desired, wait):
+    def __init__(self, engine, player_id, url, worlds, difficulty, desired, wait, login_session=None):
         super().__init__()
         self.engine, self.player_id, self.url = engine, player_id, url
         self.worlds, self.difficulty, self.desired, self.wait_for_questions = worlds, difficulty, desired, wait
+        self.login_session = login_session
 
     def run(self):
         client = None
         try:
             client = QuestionStreamClient(self.engine, self.player_id, self.url)
-            count = client.refill(self.worlds, self.difficulty, self.desired, self.wait_for_questions, self.status.emit, self.isInterruptionRequested)
+            if self.login_session:
+                count = client.login_refill(self.login_session, self.status.emit, self.isInterruptionRequested)
+            else:
+                count = client.refill(self.worlds, self.difficulty, self.desired, self.wait_for_questions, self.status.emit, self.isInterruptionRequested)
             if not self.isInterruptionRequested():
                 self.loaded.emit(count)
         except (httpx.HTTPError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:

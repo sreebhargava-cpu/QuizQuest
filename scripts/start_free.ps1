@@ -1,4 +1,4 @@
-param([switch]$SetupOnly)
+param([switch]$SetupOnly, [switch]$Hybrid)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $projectRoot
@@ -22,7 +22,8 @@ try {
     $env:OLLAMA_VALIDATOR_MODEL = 'qwen3:4b'
     $env:OLLAMA_EMBEDDING_MODEL = 'nomic-embed-text'
     $env:OLLAMA_BASE_URL = 'http://127.0.0.1:11435'
-    $env:QUIZQUEST_AI_PROVIDER = 'ollama'
+    $providerMode = if ($Hybrid) { 'hybrid' } else { 'ollama' }
+    $env:QUIZQUEST_AI_PROVIDER = $providerMode
     $env:QUIZQUEST_BATCH_SIZE = '5'
     $env:QUIZQUEST_DAILY_BATCH_LIMIT = '0'
     $ollamaReady = $false
@@ -46,7 +47,7 @@ try {
     $backendReady = $false
     try {
         $backendHealth = Invoke-RestMethod -Uri 'http://127.0.0.1:8000/health' -TimeoutSec 2
-        if ($backendHealth.ai_provider -ne 'ollama') { throw 'Another backend is already using port 8000. Stop it, then run this script again.' }
+        if ($backendHealth.ai_provider -ne $providerMode) { throw 'Another backend is already using port 8000. Stop it, then run this script again.' }
         $backendReady = $true
     } catch {
         if ($_.Exception.Message -like 'Another backend*') { throw }
@@ -56,7 +57,7 @@ try {
         for ($attempt = 0; $attempt -lt 30; $attempt++) {
             try {
                 $backendHealth = Invoke-RestMethod -Uri 'http://127.0.0.1:8000/health' -TimeoutSec 2
-                if ($backendHealth.ai_provider -eq 'ollama') { $backendReady = $true; break }
+                if ($backendHealth.ai_provider -eq $providerMode) { $backendReady = $true; break }
             } catch {}
             Start-Sleep -Seconds 1
         }
