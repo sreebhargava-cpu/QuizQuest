@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.env
+*.db
+*.db-shm
+*.db-wal
+build/
+dist/
+*.spec
+.idea/
+.vscode/
+artifacts/

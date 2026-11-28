@@ -1,0 +1,32 @@
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+
+from quizquest.database import Database
+from quizquest.engine import GameEngine
+
+
+@pytest.fixture
+def game(tmp_path):
+    return GameEngine(Database(tmp_path / "test.db"))
+
+
+@pytest.fixture
+def player(game):
+    return game.create_player("Test explorer")["id"]
+
+
+def correct_answer(game, session):
+    with game.db.connect() as conn:
+        return game.db.question(conn, session["question"]["id"]).answer
+
+
+def complete(game, player, session, correct=True):
+    while not session["done"]:
+        q = session["question"]
+        answer = correct_answer(game, session)
+        game.answer(player, session["id"], q["id"], answer if correct else (answer + 1) % 4)
+        session = game.next(player, session["id"])
+    return session

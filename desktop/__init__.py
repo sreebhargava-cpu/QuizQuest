@@ -1,0 +1,1 @@
+"""QuizQuest Windows desktop client."""

@@ -1,0 +1,32 @@
+[
+  {
+    "id": "nasa-neptune-wind", "world": "space", "topic": "Planet weather", "concept_id": "space:neptune-wind", "difficulty": 2,
+    "statement": "Neptune has the strongest winds in the solar system. Its winds can be supersonic.", "answer": "Neptune",
+    "source_url": "https://science.nasa.gov/neptune/facts/", "source_title": "NASA · Neptune Facts", "checked_on": "2026-11-28"
+  },
+  {
+    "id": "nasa-titan-air", "world": "space", "topic": "Moons", "concept_id": "space:titan-atmosphere", "difficulty": 3,
+    "statement": "Titan, a moon of Saturn, is the only moon in the solar system with a substantial atmosphere.", "answer": "Titan",
+    "source_url": "https://science.nasa.gov/saturn/moons/titan/", "source_title": "NASA · Titan", "checked_on": "2026-11-28"
+  },
+  {
+    "id": "noaa-octopus-hearts", "world": "animals", "topic": "Ocean creatures", "concept_id": "animals:octopus-hearts", "difficulty": 2,
+    "statement": "An octopus has three hearts. Two pump blood to the gills, and the third pumps it to the rest of the body.", "answer": "Three",
+    "source_url": "https://ocean.si.edu/ocean-life/invertebrates/octopuses-squids-and-nautiluses", "source_title": "Smithsonian Ocean · Cephalopods", "checked_on": "2026-11-28"
+  },
+  {
+    "id": "science-condensation", "world": "science", "topic": "Water cycle", "concept_id": "science:condensation", "difficulty": 2,
+    "statement": "Condensation is the change of water from its gaseous form into liquid water.", "answer": "Condensation",
+    "source_url": "https://www.usgs.gov/special-topics/water-science-school/science/condensation-and-water-cycle", "source_title": "USGS · Condensation and the Water Cycle", "checked_on": "2026-11-28"
+  },
+  {
+    "id": "world-ocean-depth", "world": "world", "topic": "Deep ocean", "concept_id": "world:deepest-trench", "difficulty": 3,
+    "statement": "The deepest known part of the ocean is Challenger Deep, in the Mariana Trench in the western Pacific Ocean.", "answer": "Mariana Trench",
+    "source_url": "https://oceanservice.noaa.gov/facts/oceandepth.html", "source_title": "NOAA · How deep is the ocean?", "checked_on": "2026-11-28"
+  },
+  {
+    "id": "brain-cube-faces", "world": "brain", "topic": "Geometry", "concept_id": "brain:cube-faces", "difficulty": 1,
+    "statement": "A cube is a solid with six congruent square faces.", "answer": "Six",
+    "source_url": "https://openstax.org/books/prealgebra-2e/pages/9-9-use-properties-of-volume", "source_title": "OpenStax · Prealgebra: Volume", "checked_on": "2026-11-28"
+  }
+]
