@@ -4,6 +4,8 @@ QuizQuest is a Windows knowledge adventure for ages 6–15. **200 bundled starte
 
 The starter pack spans all six worlds, includes explanations and general learning references, and needs no model or network connection to play. Existing question IDs and exposures are preserved on upgrade. Sports and Brain Zone unlock at level two. New AI questions use source research and automated validation; the bundled authored starters do not claim to have passed the AI research pipeline.
 
+For a complete code walkthrough, study plan, interview questions, practical exercises, and documented limitations, read the [interview study guide](docs/interview-study-guide.md).
+
 ## Start free
 
 Install Python **3.14, 64-bit**, extract this repository, and run this command in its QuizQuest folder:
