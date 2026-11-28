@@ -10,7 +10,9 @@ from quizquest.engine import GameEngine
 
 @pytest.fixture
 def game(tmp_path):
-    return GameEngine(Database(tmp_path / "test.db"))
+    engine = GameEngine(Database(tmp_path / "test.db", demo=True))
+    engine.set_setting("ai_enabled", False)
+    return engine
 
 
 @pytest.fixture

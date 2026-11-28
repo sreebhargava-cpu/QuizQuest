@@ -24,11 +24,11 @@ def main():
     destination = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("docs")
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
-        game = GameEngine(Database(Path(folder) / "preview.db"))
+        game = GameEngine(Database(Path(folder) / "preview.db", demo=False))
         game.set_setting("reduced_motion", True)
         window = MainWindow(game); window.resize(1380, 1120); window.show(); app.processEvents()
         window.grab().save(str(destination / "adventure-hub.png"))
-        window.launch(world="space"); app.processEvents(); window.grab().save(str(destination / "quiz.png"))
+        window.navigate("preparing"); app.processEvents(); window.grab().save(str(destination / "ai-preparation.png"))
         window.close(); app.processEvents()
     print(f"Captured previews in {destination}")
 

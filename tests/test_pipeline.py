@@ -19,6 +19,9 @@ class FakeProvider:
     def check(self, candidate, fact):
         return True, "Supported by supplied evidence"
 
+    def same_concept(self, candidate, neighbours):
+        return False, "Different tested relationship"
+
 
 def facts():
     return json.loads(files("quizquest").joinpath("data/facts.json").read_text(encoding="utf-8"))[:1]
@@ -26,7 +29,7 @@ def facts():
 
 def test_grounded_generation_is_pending_and_semantics_are_reviewed(game):
     pipeline = BatchPipeline(game.db, FakeProvider())
-    report = pipeline.refill(facts())
+    report = pipeline.refill(facts(), auto_approve=False)
     assert report["pending"] == 1
     with game.db.connect() as conn:
         row = conn.execute("SELECT * FROM questions WHERE status='pending'").fetchone()
@@ -47,7 +50,7 @@ def test_answer_must_match_grounded_fact(game):
 
 def test_reworded_concept_and_exact_duplicate_are_not_inserted(game):
     pipeline = BatchPipeline(game.db, FakeProvider())
-    assert pipeline.refill(facts())["pending"] == 1
+    assert pipeline.refill(facts())["approved"] == 1
     # An already labelled concept is never sent for another generation batch.
     assert pipeline.refill(facts())["pending"] == 0
     other = copy.deepcopy(facts())

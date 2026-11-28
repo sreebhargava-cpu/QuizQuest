@@ -13,7 +13,7 @@ def main():
     exe = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "smoke.db"
-        env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QUIZQUEST_DB": str(path), "LOCALAPPDATA": folder}
+        env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QUIZQUEST_DB": str(path), "QUIZQUEST_DEMO": "0", "LOCALAPPDATA": folder}
         process = subprocess.Popen([str(exe)], env=env, cwd=folder, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             ready = False
@@ -23,7 +23,7 @@ def main():
                 if path.exists():
                     try:
                         with closing(sqlite3.connect(path)) as conn:
-                            ready = conn.execute("SELECT COUNT(*) FROM questions WHERE status='approved'").fetchone()[0] == 108 and conn.execute("SELECT COUNT(*) FROM settings WHERE key='active_player'").fetchone()[0] == 1
+                            ready = conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0] == 0 and conn.execute("SELECT COUNT(*) FROM settings WHERE key='active_player'").fetchone()[0] == 1
                         if ready:
                             break
                     except sqlite3.Error:
@@ -37,7 +37,7 @@ def main():
             log = Path(folder) / "QuizQuest" / "quizquest.log"
             if log.exists() and log.read_text(encoding="utf-8").strip():
                 raise RuntimeError("Packaged application logged a startup error")
-            print("PASS: portable executable started; bundled bank and isolated profile loaded; no startup errors.")
+            print("PASS: portable executable started in AI mode with no fixed question bank; isolated profile loaded; no startup errors.")
         finally:
             if process.poll() is None:
                 process.terminate()

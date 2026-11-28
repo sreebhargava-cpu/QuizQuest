@@ -1,13 +1,9 @@
-import html
 import json
-import logging
 import sqlite3
-from dataclasses import asdict
 from datetime import date
 from urllib.parse import urlparse
 
-import httpx
-from PySide6.QtCore import Qt, QThread, QUrl, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
@@ -17,8 +13,8 @@ from PySide6.QtWidgets import (
 )
 
 from desktop.art import AdventureMap, WorldArt
+from desktop.stream import AIRefiller, validate_backend_url
 from quizquest.engine import GameEngine, PoolExhausted
-from quizquest.models import Question, fingerprint
 from quizquest.worlds import ACHIEVEMENTS, DIFFICULTIES, WORLD_BY_ID
 
 
@@ -57,40 +53,6 @@ def progress(value, maximum=100):
     return item
 
 
-class PackDownloader(QThread):
-    loaded = Signal(int)
-    failed = Signal(str)
-
-    def __init__(self, engine, url):
-        super().__init__()
-        self.engine, self.url = engine, url
-
-    def run(self):
-        try:
-            with httpx.Client(timeout=15, follow_redirects=False) as client:
-                with client.stream("GET", self.url.rstrip("/") + "/v1/pool") as response:
-                    response.raise_for_status()
-                    data = bytearray()
-                    for chunk in response.iter_bytes():
-                        data.extend(chunk)
-                        if len(data) > 3_000_000:
-                            raise ValueError("Question pack is too large")
-            raw = json.loads(data)
-            if not isinstance(raw, list) or len(raw) > 500:
-                raise ValueError("The server returned an invalid question pack")
-            questions = [Question(**row) for row in raw]
-            for q in questions:
-                q.validate()
-            added = 0
-            with self.engine.db.connect(write=True) as conn:
-                for q in questions:
-                    added += conn.execute("INSERT OR IGNORE INTO questions(id,world,concept_id,fingerprint,difficulty,payload,status) VALUES(?,?,?,?,?,?,'approved')", (q.id, q.world, q.concept_id, fingerprint(q.prompt), q.difficulty, json.dumps(asdict(q)))).rowcount
-            self.loaded.emit(added)
-        except (httpx.HTTPError, ValueError, TypeError, sqlite3.Error):
-            logging.exception("Question pack download failed")
-            self.failed.emit("Could not import this question pack. Check your backend address and connection. Your saved progress is safe.")
-
-
 class AdventureDialog(QDialog):
     def __init__(self, world, parent=None):
         super().__init__(parent)
@@ -106,7 +68,7 @@ class AdventureDialog(QDialog):
         self.adaptive = QCheckBox("Adapt difficulty as I learn"); self.adaptive.setChecked(True)
         form.addRow("Starting difficulty", self.difficulty); form.addRow("Adventure length", self.length)
         layout.addLayout(form); layout.addWidget(self.adaptive)
-        layout.addWidget(label("Fresh concepts only. If the pool is small, your adventure will be shorter.", "muted", True))
+        layout.addWidget(label("AI creates fresh questions in the background. Previously seen concepts stay out of your next adventure.", "muted", True))
         controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         launch = controls.addButton("Let's explore  →", QDialogButtonBox.ButtonRole.AcceptRole); launch.setObjectName("primary")
         controls.accepted.connect(self.accept); controls.rejected.connect(self.reject); layout.addWidget(controls)
@@ -122,6 +84,9 @@ class MainWindow(QMainWindow):
         self.session_data = None
         self.feedback = None
         self.jobs = []
+        self.pending_launch = None
+        self.pending_job = None
+        self.ai_enabled = engine.setting("ai_enabled", not engine.db.demo)
         player = engine.setting("active_player")
         if not player:
             player = engine.create_player()["id"]
@@ -160,6 +125,9 @@ class MainWindow(QMainWindow):
             self.shortcuts.append(shortcut)
         enter = QShortcut(QKeySequence("Return"), self); enter.activated.connect(self.enter_key); self.shortcuts.append(enter)
         self.navigate("home")
+        self.refill_timer = QTimer(self)
+        self.refill_timer.timeout.connect(self.prefetch)
+        self.refill_timer.start(30000)
 
     def enter_key(self):
         if self.current_page == "quiz" and self.feedback:
@@ -184,6 +152,8 @@ class MainWindow(QMainWindow):
         return layout
 
     def navigate(self, page):
+        if getattr(self, "current_page", None) == "preparing" and page != "preparing":
+            self.cancel_waiting()
         self.current_page = page
         self.refresh()
         for key, item in self.nav.items():
@@ -196,7 +166,7 @@ class MainWindow(QMainWindow):
         box.addWidget(label(title, "title", True)); box.addWidget(label(subtitle, "subtitle", True)); layout.addLayout(box)
 
     def show_home(self, layout):
-        self.heading(layout, f"Your next discovery awaits, {self.profile['name']}.", "A new day. A new adventure. A little more extraordinary.")
+        self.heading(layout, f"Your next discovery awaits, {self.profile['name']}.", "AI keeps your world growing. Fresh knowledge, without recycling yesterday's questions.")
         stats = QHBoxLayout(); stats.setSpacing(16)
         for title, value, detail in [("EXPLORER LEVEL", f"{self.profile['level']:02}", f"{150 - self.profile['level_xp']} XP to your next level"), ("KNOWLEDGE COLLECTED", f"{self.profile['discoveries']:02}", "Little facts. Big possibilities."), ("ADVENTURES FINISHED", f"{self.profile['quests']:02}", "Every journey counts.")]:
             frame, inside = card(margin=17); inside.setSpacing(4)
@@ -236,7 +206,7 @@ class MainWindow(QMainWindow):
             inside.addWidget(label(world["subtitle"], "eyebrow"))
             inside.addWidget(label(world["name"], "cardTitle"))
             description = label(world["description"], "subtitle", True); description.setMinimumHeight(39); inside.addWidget(description)
-            inside.addWidget(label(f"{world['remaining']} fresh discoveries" if world["unlocked"] else f"Unlocks at level {world['level']}", "muted"))
+            inside.addWidget(label((f"{world['remaining']} ready · AI keeps exploring" if self.ai_enabled else f"{world['remaining']} demo discoveries") if world["unlocked"] else f"Unlocks at level {world['level']}", "muted"))
             action = button("Explore world  →" if world["unlocked"] else "◇  Level 2 to unlock", lambda checked=False, w=world["id"]: self.plan(w))
             action.setAccessibleName(f"Explore {world['name']}"); action.setEnabled(world["unlocked"]); inside.addWidget(action)
             grid.addWidget(frame, i // 3, i % 3)
@@ -258,6 +228,27 @@ class MainWindow(QMainWindow):
             self.launch(world=world_id, difficulty=dialog.difficulty.currentIndex() + 1, adaptive=dialog.adaptive.isChecked(), count=5 if dialog.length.currentIndex() == 0 else 10)
 
     def launch(self, **kwargs):
+        mode = kwargs.get("mode", "adventure")
+        if self.ai_enabled and mode != "review":
+            if mode == "daily":
+                with self.engine.db.connect() as conn:
+                    existing = conn.execute("SELECT id FROM sessions WHERE player_id=? AND mode='daily' AND day=?", (self.player_id, date.today().isoformat())).fetchone()
+                if existing:
+                    self.resume(existing[0]); return
+            worlds = [kwargs["world"]] if kwargs.get("world") else [w["id"] for w in self.profile["worlds"] if w["unlocked"]]
+            desired = 10 if mode == "boss" else 5 if mode == "daily" else kwargs.get("count", 5)
+            with self.engine.db.connect() as conn:
+                available = sum(q["world"] in worlds for q in self.engine._eligible(conn, self.player_id))
+            if available < desired:
+                self.cancel_waiting()
+                self.pending_launch = kwargs
+                self.navigate("preparing")
+                self.begin_refill(worlds, kwargs.get("difficulty", 1), desired, True)
+                return
+        self.start_cached(kwargs)
+        self.prefetch()
+
+    def start_cached(self, kwargs):
         try:
             self.session_data = self.engine.start(self.player_id, **kwargs)
             self.feedback = self.session_data["feedback"]
@@ -266,6 +257,74 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "A whole world of discoveries", str(exc))
         except (ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Could not start this adventure", str(exc))
+
+    def show_preparing(self, layout):
+        self.heading(layout, "A new adventure is taking shape.", "Fresh questions are researched and checked before they enter your world.")
+        frame, inside = card(True, 35)
+        inside.addWidget(label("✦   AI KNOWLEDGE EXPLORER", "eyebrow"))
+        inside.addWidget(label("Finding something you haven't seen before…", "section", True))
+        self.preparing_status = label("Connecting to your AI backend…", "subtitle", True)
+        inside.addWidget(self.preparing_status)
+        inside.addWidget(label("Your question history is remembered across adventures. We won't fill this journey with old questions.", "muted", True))
+        self.retry_refill = button("Try again", self.retry_generation, "primary"); self.retry_refill.hide(); inside.addWidget(self.retry_refill)
+        inside.addWidget(button("AI connection settings", lambda: self.navigate("settings"), "link"))
+        inside.addWidget(button("Back to worlds", lambda: self.navigate("worlds")))
+        layout.addWidget(frame); layout.addStretch()
+
+    def cancel_waiting(self):
+        self.pending_launch = None
+        if self.pending_job and self.pending_job in self.jobs:
+            self.pending_job.requestInterruption()
+        self.pending_job = None
+
+    def retry_generation(self):
+        kwargs = self.pending_launch
+        if kwargs is not None:
+            self.launch(**kwargs)
+
+    def begin_refill(self, worlds, difficulty=1, desired=5, wait=False):
+        url = self.engine.setting("backend_url", "http://127.0.0.1:8000")
+        job = AIRefiller(self.engine, self.player_id, url, worlds, difficulty, desired, wait)
+        self.jobs.append(job)
+        if wait:
+            self.pending_job = job
+        job.status.connect(lambda message: self.refill_status(job, message))
+        job.loaded.connect(lambda count: self.refill_loaded(job, count))
+        job.failed.connect(lambda message: self.refill_failed(job, message))
+        job.finished.connect(lambda: self.jobs.remove(job)); job.finished.connect(job.deleteLater)
+        job.start()
+
+    def refill_status(self, job, message):
+        if job is self.pending_job and self.current_page == "preparing":
+            self.preparing_status.setText(message)
+
+    def refill_loaded(self, job, count):
+        if job.player_id != self.player_id:
+            return
+        if job is self.pending_job and self.current_page == "preparing" and self.pending_launch is not None:
+            kwargs = self.pending_launch
+            self.pending_job = None; self.pending_launch = None
+            self.start_cached(kwargs)
+        elif self.current_page == "settings":
+            self.pack_finished(f"AI connected. Added {count} fresh questions; future refills run automatically as you play.")
+
+    def refill_failed(self, job, message):
+        if job.player_id != self.player_id:
+            return
+        if job is self.pending_job and self.current_page == "preparing":
+            self.preparing_status.setText(message); self.retry_refill.show()
+        elif self.current_page == "settings":
+            self.pack_finished(message)
+
+    def prefetch(self):
+        if not self.ai_enabled or self.jobs or self.current_page != "quiz" or not self.session_data or self.session_data["mode"] == "review":
+            return
+        s = self.session_data
+        worlds = [s["world"]] if s["world"] else [w["id"] for w in self.profile["worlds"] if w["unlocked"]]
+        with self.engine.db.connect() as conn:
+            remaining = sum(q["world"] in worlds for q in self.engine._eligible(conn, self.player_id))
+        if remaining < 12:
+            self.begin_refill(worlds, s["difficulty"], 5, False)
 
     def resume(self, sid):
         self.session_data = self.engine.session(self.player_id, sid)
@@ -309,6 +368,7 @@ class MainWindow(QMainWindow):
                 QApplication.beep()
             self.refresh()
             self.render_feedback()
+            self.prefetch()
         except (ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Could not save this answer", str(exc))
 
@@ -448,11 +508,11 @@ class MainWindow(QMainWindow):
         frame, inside = card(); inside.addWidget(label("A comfortable adventure", "section"))
         sound = QCheckBox("Play an answer sound"); sound.setChecked(self.engine.setting("sound", False)); sound.toggled.connect(lambda value: self.engine.set_setting("sound", value)); inside.addWidget(sound)
         motion = QCheckBox("Reduce motion"); motion.setChecked(self.engine.setting("reduced_motion", False)); motion.toggled.connect(lambda value: self.engine.set_setting("reduced_motion", value)); inside.addWidget(motion); layout.addWidget(frame)
-        frame, inside = card(); inside.addWidget(label("Fresh question packs", "section")); inside.addWidget(label("Play offline anytime. Connect to your trusted QuizQuest backend to import additional approved questions. Player history stays on this computer.", "subtitle", True))
+        frame, inside = card(); inside.addWidget(label("Your AI question engine", "section")); inside.addWidget(label("Connect once. AI discovers new facts, checks answers, and refills unseen questions automatically while you play. The model API key stays on the backend.", "subtitle", True))
         self.backend_url = QLineEdit(self.engine.setting("backend_url", "http://127.0.0.1:8000")); self.backend_url.setPlaceholderText("https://your-quizquest-backend.example"); inside.addWidget(self.backend_url)
-        self.download_button = button("Download approved questions", self.download_pack, "primary"); inside.addWidget(self.download_button)
-        self.pack_status = label("Only connect to a server you trust; it supplies the learning content.", "muted", True); inside.addWidget(self.pack_status); layout.addWidget(frame)
-        frame, inside = card(); inside.addWidget(label("Your progress belongs to you", "section")); inside.addWidget(label("Progress is stored locally. No account, email, advertising, or tracking is required. Export a copy of your discoveries and scores whenever you like.", "subtitle", True)); inside.addWidget(button("Export my progress…", self.export_progress)); layout.addWidget(frame); layout.addStretch()
+        self.download_button = button("Connect AI && prepare questions", self.download_pack, "primary"); inside.addWidget(self.download_button)
+        self.pack_status = label("Start your backend with OPENAI_API_KEY configured. Only connect to a server you trust.", "muted", True); inside.addWidget(self.pack_status); layout.addWidget(frame)
+        frame, inside = card(); inside.addWidget(label("Your progress belongs to you", "section")); inside.addWidget(label("Scores and your nickname stay on this computer. The AI backend remembers an anonymous explorer token, learning age, and seen question IDs to keep refills fresh. No real name or email is needed.", "subtitle", True)); inside.addWidget(button("Export my progress…", self.export_progress)); layout.addWidget(frame); layout.addStretch()
 
     def save_nickname(self):
         try:
@@ -480,17 +540,14 @@ class MainWindow(QMainWindow):
 
     def download_pack(self):
         url = self.backend_url.text().strip().rstrip("/")
-        parsed = urlparse(url)
-        if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost", "::1")):
-            self.pack_status.setText("Use HTTPS, or HTTP on localhost for development."); return
-        if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
-            self.pack_status.setText("Enter a backend URL without credentials, query parameters, or fragments."); return
+        try:
+            validate_backend_url(url)
+        except ValueError as exc:
+            self.pack_status.setText(str(exc)); return
         self.engine.set_setting("backend_url", url)
-        self.download_button.setEnabled(False); self.pack_status.setText("Looking for fresh discoveries…")
-        job = PackDownloader(self.engine, url); self.jobs.append(job)
-        job.loaded.connect(lambda count: self.pack_finished(f"Added {count} fresh questions. Your next adventure is ready."))
-        job.failed.connect(self.pack_finished)
-        job.finished.connect(lambda: self.jobs.remove(job)); job.finished.connect(job.deleteLater); job.start()
+        self.ai_enabled = True; self.engine.set_setting("ai_enabled", True)
+        self.download_button.setEnabled(False); self.pack_status.setText("AI is researching and checking fresh questions. This may take a minute…")
+        self.begin_refill(["space"], desired=5, wait=True)
 
     def pack_finished(self, message):
         if self.current_page == "settings":
@@ -508,7 +565,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         if any(job.isRunning() for job in self.jobs):
-            QMessageBox.information(self, "Finishing your download", "Please let the question pack download finish before closing QuizQuest.")
+            for job in self.jobs:
+                job.requestInterruption()
+            QMessageBox.information(self, "Closing your AI connection", "The connection is stopping. Please close QuizQuest again in a moment. Your progress is saved.")
             event.ignore()
         else:
             event.accept()

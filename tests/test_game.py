@@ -25,7 +25,7 @@ def test_no_repeats_after_restart_or_abandonment(game, player):
         assert q["concept_id"] not in seen
         seen.add(q["concept_id"])
         # Simulate closing before answering; exposure remains durable.
-        game = GameEngine(Database(game.db.path))
+        game = GameEngine(Database(game.db.path, demo=True))
         assert game.session(player, session["id"])["question"]["id"] == q["id"]
     with pytest.raises(PoolExhausted):
         game.start(player, world="space")
@@ -79,7 +79,7 @@ def test_adaptive_difficulty_moves_after_two_correct(game, player):
 def test_progress_unlocks_badges_and_persists(game, player):
     for _ in range(2):
         complete(game, player, game.start(player, world="world"))
-    profile = GameEngine(Database(game.db.path)).profile(player)
+    profile = GameEngine(Database(game.db.path, demo=True)).profile(player)
     assert profile["level"] >= 2
     assert profile["discoveries"] == 10
     assert {"first", "perfect", "streak"} <= {b["badge"] for b in profile["badges"]}

@@ -1,39 +1,43 @@
-# Architecture decisions
+# Continuous AI question architecture
 
-## One game engine, two entry points
+## Normal path
 
-The desktop and HTTP API share `GameEngine`; there is no independent scoring implementation to drift. The desktop uses its local repository directly. It imports approved question packs asynchronously through a bounded HTTP download and never needs an AI key. The hosted API can support other clients with bearer-authenticated profiles. It does not synchronize the desktop profile automatically.
+The desktop is a local PySide6 game with an automatically growing question cache. It starts without the old demo bank. On adventure start, it counts locally unseen questions. If enough are ready, the adventure starts immediately. If not, an asynchronous worker shows a preparation screen while the backend researches and validates a new batch. While playing, low local stock triggers background refills. The UI never blocks on a model call.
 
-## Data and consistency
+The desktop creates an anonymous backend explorer once per local explorer/backend URL, stores its bearer token locally, and incrementally synchronizes question exposure IDs using a persistent row cursor. Nicknames and local scores are not transmitted. Incoming question batches are bounded, validated, and inserted transactionally. HTTPS is required except on loopback; redirects are disabled. Local IDs, concepts, and question fingerprints prevent imports from replacing prior questions or erasing history.
 
-The repository initializes schema version one and a source-controlled starter bank idempotently. Existing rows and progress are preserved on restart. Connections enable foreign keys and WAL; writes use `BEGIN IMMEDIATE` so simultaneous sessions cannot select the same unseen concept for one player. Exposure is recorded on delivery, rather than waiting for a submitted answer. Scoring, profile XP, per-session XP, adaptation, completion, and achievement updates share a transaction. Repeated submissions return stored feedback without awarding points again.
+## Research and automatic publication
 
-Tables: `questions`, `players`, `sessions`, `exposures`, `attempts`, `achievements`, `settings`, and `generation_runs`. Unique indexes constrain fingerprints, concept IDs, per-player exposures, session answers, and daily sessions. No destructive reset is performed at startup. A newer schema version fails closed instead of silently opening an incompatible database.
+There is no finite source-fact input file in the default worker path. Each refill researches new stable educational relationships from a per-world domain allowlist with the Responses web-search tool. Research topics rotate with persisted generation rounds. Covered concept labels are supplied as exclusions. Structured extraction accepts only source URLs that actually appear in the response's authoritative citation annotations.
 
-The source question bank is immutable by convention. New versions should use new question/concept IDs rather than changing already played answers. A future schema migration must preserve exposure and answer keys.
+Generated candidates must agree with their supplied answer, contain exactly four distinct options, fit question length and age bounds, and include source provenance. A separate model call checks source support, ambiguity, answer uniqueness, and suitability. Failed or uncertain candidates do not enter the usable pool.
 
-## Selection and progression
+The default pipeline automatically publishes passing candidates. `QUIZQUEST_HUMAN_REVIEW=1` changes publication to a pending editorial queue. Automated evidence checks are probabilistic, not a factual guarantee. The recorded check date means the source was used for that research round, not that a person independently certified every statement.
 
-Normal selection first excludes seen concepts and questions, then applies world unlocks and learning-age bounds. It chooses the nearest available difficulty and the lowest global exposure count, with random tie breaks. Two consecutive successes raise the target difficulty; two misses lower it. These are small understandable heuristics, not a psychometric ability estimate. Difficulty preferences can be fixed per adventure. Session length is limited to available concepts and never padded with repeats.
+## Novelty enforcement
 
-Correct answers earn `15 + 5*difficulty + 2*min(streak,5)` XP; an incorrect answer earns 5 XP for learning. Every 150 XP earns a level. Daily completion adds 50 XP once; boss completion adds 25 XP. Review attempts earn no XP and leave the ordinary answer streak unchanged. Daily quests and day streaks use the host's local date and are not tamper-resistant competitive rewards.
+The historical corpus keeps stable question IDs, normalized prompt fingerprints, unique canonical concept IDs, and supporting knowledge. Identical supporting knowledge is rejected even if wording differs. Embeddings combine the question and fact and are persisted with an embedding-model/prompt-version tag. Changing that tag refreshes cached vectors before comparison.
 
-## Grounded generation and semantic review
+Nearby questions are compared by meaning against the candidate, including other candidates inserted in the same batch. The semantic judge rejects questions testing the same particular relationship; sharing a topic alone is allowed. Retired legacy demo questions remain in novelty comparisons, so upgrading cannot simply reintroduce their facts with fresh wording. Only approved questions can be delivered.
 
-The worker uses a finite trusted fact catalogue maintained by an operator. Each fact includes a stable concept ID, answer, evidence statement, HTTPS source, source title, check date, world, difficulty, and optional age bounds. No personal profile data is sent to the model.
+Normal gameplay excludes per-player exposures by question ID and concept ID as soon as a question is shown, including abandoned questions. Explicit review mode intentionally repeats missed concepts and cannot farm XP. No system can prove zero semantic repeats from unrestricted generated language; this design enforces exact constraints and adds model-based semantic rejection rather than claiming mathematical infinity.
 
-The structured candidate schema requires four options. Validation checks distinct options, answer bounds, length, provenance, age range, and exact normalized agreement with the grounded answer. A second model call checks answer uniqueness, support, ambiguity, and suitability. This is a useful filter, not proof of correctness. Only a human reviewer can promote a pending candidate to approved.
+## Durable refill scheduling
 
-Persisted embeddings are tagged with their model ID. Cached vectors are refreshed when the embedding model changes. All approved and pending questions, including candidates from the current batch, participate in nearest-neighbour cosine comparison. Review notes identify the closest question and score. High similarity flags a question for closer inspection; it does not automatically prove duplication. Editors must reject rewordings of existing facts and use consistent concept IDs. Rejected rows keep their concept IDs, preventing automatic regeneration of the same rejected fact. Invalid candidates rejected before insertion remain eligible for a later worker attempt.
+`refill_jobs` persists queued/running/ready/failed work. A partial unique index coalesces simultaneous requests for the same world, difficulty, and learning age. Another index permits only one globally running paid batch across workers. Generation heartbeats maintain the lease; stale jobs fail and become retryable after a worker crash. The API starts a worker by default, or a separate CLI worker can drain the same queue.
 
-The current in-process comparison is suitable for a small question pool. A larger service should replace it with a tested PostgreSQL repository and pgvector index, including migrations and vector model versioning. No unused PostgreSQL code or assumed production deployment is included.
+The refill trigger is an explorer's unseen, age-eligible stock. It is not the global number of questions. A player who has seen the entire current world still requests a new batch even when thousands of other questions exist. Successfully generated content is never discarded simply to satisfy a fixed total bank size.
 
-## Operational boundaries
+The shared daily batch counter is an optional operator cost guard; zero disables the cap. Failed jobs have a cooldown to prevent repeated paid retries. Foreground clients poll a durable job instead of queuing a paid batch on each poll. Missing credentials, quota problems, invalid evidence, and provider failures preserve existing approved content and expose a clear connection or preparation state. They do not trigger repetition or a silent fixed-bank fallback.
 
-The desktop is offline-first and has no telemetry. JSON exports contain only the selected explorer's display profile, discoveries, and twelve most recent adventure summaries, never tokens. Settings are device-wide. Windows process logs stay in local application data. Protect the computer's user account and backup the SQLite file using SQLite's backup mechanism while the app is open.
+## Storage and migration
 
-The API is intended for localhost development until deployed behind HTTPS and rate limiting. Public packs expose question answers by design, so this is a learning app rather than a secure examination system. Admin endpoints use a separate environment-supplied bearer secret. The desktop imports content only from an explicitly configured trusted backend, enforces a 3 MB/500 question limit, and disables redirects. A backend operator remains responsible for content accuracy, rights, appropriate retention, and approval policy.
+SQLite schema version two adds `client_seen`, `refill_jobs`, and `generation_budget` while preserving version-one game data. The fixed seed bank is opt-in via `QUIZQUEST_DEMO=1`; normal initialization retires legacy seed questions from play without deleting records referenced by old attempts. New AI questions persist across sessions and restarts.
 
-## Windows packaging
+Short-lived connections use foreign keys and WAL. `BEGIN IMMEDIATE` serializes exposure selection, answer scoring, job claims, and budget updates. Network calls happen outside these write transactions. Concurrent answer retries return previously stored feedback rather than awarding XP twice.
 
-The build script temporarily restricts PATH to the virtual environment, its base Python installation, and Windows system directories during PyInstaller dependency discovery. This prevents unrelated native tools from supplying an incompatible unversioned ICU DLL ahead of Windows' own ICU implementation. It restores PATH before returning and then smoke-tests the actual executable with an isolated temporary database and an offscreen Qt platform. No persistent system settings change.
+SQLite and exhaustive vector comparison suit the current deployment size. An indexed vector database is a future scaling step, not a pretend production adapter. Preserve question/concept IDs and all player exposures when migrating. A production API also requires rate limiting, HTTPS, protected model credentials, backups, and appropriate editorial oversight.
+
+## Windows build
+
+PyInstaller dependency discovery runs with a temporarily restricted PATH to avoid collecting unrelated ICU libraries. The build restores PATH, includes third-party notices, and starts the actual executable with an isolated database and offscreen Qt. Its startup assertion requires an empty question table in AI mode, rather than the previous 108-question bank. The separate test suite covers generated-content arrival and gameplay through Qt interactions.

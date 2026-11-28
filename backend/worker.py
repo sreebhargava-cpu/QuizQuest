@@ -1,41 +1,38 @@
-"""Run one batch or maintain a ready-to-review pool on a schedule."""
+"""Generate researched questions once, or drain durable refill jobs continuously."""
 import argparse
 import json
-import logging
-import os
 import time
-from importlib.resources import files
-from pathlib import Path
 
 from dotenv import load_dotenv
 
-from backend.ai import BatchPipeline, OpenAIProvider
+from backend.refills import RefillService
 from quizquest.database import Database
+from quizquest.worlds import WORLD_BY_ID
 
 
 def main():
     load_dotenv()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true")
-    parser.add_argument("--facts", type=Path, help="Operator-reviewed JSON fact catalogue")
+    parser.add_argument("--world", choices=list(WORLD_BY_ID), help="Research a fresh batch in this world")
+    parser.add_argument("--difficulty", type=int, choices=[1, 2, 3], default=1)
+    parser.add_argument("--age", type=int, choices=range(6, 16), default=10)
     args = parser.parse_args()
-    provider = OpenAIProvider()
-    db = Database()
-    try:
-        while True:
-            source = args.facts.read_text(encoding="utf-8") if args.facts else files("quizquest").joinpath("data/facts.json").read_text(encoding="utf-8")
-            try:
-                print(json.dumps(BatchPipeline(db, provider).refill(json.loads(source), size=max(1, min(32, int(os.getenv("QUIZQUEST_BATCH_SIZE", "8")))), target=int(os.getenv("QUIZQUEST_POOL_TARGET", "30")))), flush=True)
-            except Exception as exc:
-                # Do not print request headers, credentials, or remote error bodies.
-                logging.error("Generation failed (%s); existing question pool is still available", type(exc).__name__)
-                if args.once:
-                    return 1
-            if args.once:
-                return 0
-            time.sleep(max(60, int(os.getenv("QUIZQUEST_WORKER_INTERVAL", "900"))))
-    finally:
-        provider.close()
+    service = RefillService(Database())
+    if not service.configured:
+        parser.error("Set OPENAI_API_KEY in the backend .env file first")
+    job = service.queue(args.world, args.difficulty, args.age) if args.world else None
+    while True:
+        worked = service.run_once()
+        if args.once:
+            if job and job.get("id"):
+                result = service.job(job["id"])
+                print(json.dumps(result))
+                return 0 if result["state"] == "ready" else 1
+            print("Processed queued work." if worked else "No queued work. Use --world space to research a fresh batch.")
+            return 0
+        if not worked:
+            time.sleep(1)
 
 
 if __name__ == "__main__":

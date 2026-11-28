@@ -122,7 +122,7 @@ class GameEngine:
                     return self._session(conn, previous[0], player_id)
             available = self._eligible(conn, player_id, world, mode == "review")
             if not available:
-                raise PoolExhausted("You have explored every available concept here. Try another world, revisit your review collection, or download a new approved question pack in Settings.")
+                raise PoolExhausted("No unseen questions are ready yet. Connect your AI backend to create fresh discoveries. Previously seen questions will not be recycled.")
             sid = str(uuid.uuid4())
             conn.execute("INSERT INTO sessions(id,player_id,world,mode,difficulty,adaptive,target,day) VALUES(?,?,?,?,?,?,?,?)", (sid, player_id, world, mode, difficulty, int(adaptive), min(count, len(available)), date.today().isoformat() if mode == "daily" else None))
             self._deliver(conn, sid)

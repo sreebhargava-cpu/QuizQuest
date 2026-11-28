@@ -9,7 +9,7 @@ from quizquest.models import fingerprint
 
 def test_api_gameplay_auth_and_pool(tmp_path, monkeypatch):
     monkeypatch.setenv("QUIZQUEST_ADMIN_TOKEN", "operator-secret-for-tests")
-    with TestClient(create_app(tmp_path / "api.db")) as client:
+    with TestClient(create_app(tmp_path / "api.db", demo=True, auto_worker=False)) as client:
         assert client.get("/health").json()["status"] == "ok"
         assert client.get("/v1/me").status_code == 401
         p = client.post("/v1/players", json={"name": "Luna"}).json()
@@ -29,7 +29,7 @@ def test_api_gameplay_auth_and_pool(tmp_path, monkeypatch):
 
 def test_pending_questions_never_reach_game_or_pack(tmp_path, monkeypatch):
     monkeypatch.setenv("QUIZQUEST_ADMIN_TOKEN", "operator-test")
-    with TestClient(create_app(tmp_path / "api.db")) as client:
+    with TestClient(create_app(tmp_path / "api.db", demo=True, auto_worker=False)) as client:
         db = client.app.state.engine.db
         with db.connect(write=True) as conn:
             original = db.question(conn, conn.execute("SELECT id FROM questions LIMIT 1").fetchone()[0])
@@ -45,12 +45,12 @@ def test_pending_questions_never_reach_game_or_pack(tmp_path, monkeypatch):
 
 def test_no_admin_configuration_fails_closed(tmp_path, monkeypatch):
     monkeypatch.delenv("QUIZQUEST_ADMIN_TOKEN", raising=False)
-    with TestClient(create_app(tmp_path / "api.db")) as client:
+    with TestClient(create_app(tmp_path / "api.db", demo=True, auto_worker=False)) as client:
         assert client.get("/v1/admin/questions").status_code == 503
 
 
 def test_one_player_cannot_read_anothers_session(tmp_path):
-    with TestClient(create_app(tmp_path / "api.db")) as client:
+    with TestClient(create_app(tmp_path / "api.db", demo=True, auto_worker=False)) as client:
         a = client.post("/v1/players", json={"name": "A"}).json()
         b = client.post("/v1/players", json={"name": "B"}).json()
         s = client.post("/v1/sessions", headers={"Authorization": "Bearer " + a["token"]}, json={"world": "space"}).json()

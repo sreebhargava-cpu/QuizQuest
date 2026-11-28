@@ -18,16 +18,22 @@ def data_directory() -> Path:
 class Database:
     """Connections are short-lived; write transactions serialize selection and scoring."""
 
-    def __init__(self, path: str | Path | None = None):
+    def __init__(self, path: str | Path | None = None, demo: bool | None = None):
         self.path = str(path or os.getenv("QUIZQUEST_DB") or data_directory() / "quizquest.db")
+        self.demo = demo if demo is not None else os.getenv("QUIZQUEST_DEMO", "0") == "1"
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
-            conn.executescript(SCHEMA)
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version > 1:
+            if version > 2:
                 raise RuntimeError("This database needs a newer QuizQuest version")
-            conn.execute("PRAGMA user_version = 1")
-        self.seed()
+            conn.executescript(SCHEMA)
+            conn.execute("PRAGMA user_version = 2")
+        if self.demo:
+            self.seed()
+        else:
+            # Keep historical references intact while removing the old finite bank from play.
+            with self.connect(write=True) as conn:
+                conn.execute("UPDATE questions SET status='rejected',review_note='Legacy demo question; AI mode uses generated content.' WHERE id LIKE 'seed-%' AND status='approved'")
 
     @contextmanager
     def connect(self, write=False):
@@ -109,4 +115,17 @@ CREATE TABLE IF NOT EXISTS generation_runs (
  id TEXT PRIMARY KEY, started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  finished_at TEXT, status TEXT NOT NULL, summary TEXT
 );
+CREATE TABLE IF NOT EXISTS client_seen (
+ player_id TEXT NOT NULL REFERENCES players(id), question_id TEXT NOT NULL REFERENCES questions(id),
+ PRIMARY KEY(player_id,question_id)
+);
+CREATE TABLE IF NOT EXISTS refill_jobs (
+ id TEXT PRIMARY KEY, world TEXT NOT NULL, difficulty INTEGER NOT NULL,
+ age INTEGER NOT NULL, state TEXT NOT NULL, report TEXT, error TEXT,
+ created_at REAL NOT NULL, updated_at REAL NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_refill ON refill_jobs(world,difficulty,age)
+ WHERE state IN ('queued','running');
+CREATE UNIQUE INDEX IF NOT EXISTS one_running_refill ON refill_jobs((1)) WHERE state='running';
+CREATE TABLE IF NOT EXISTS generation_budget (day TEXT PRIMARY KEY, batches INTEGER NOT NULL DEFAULT 0);
 """
