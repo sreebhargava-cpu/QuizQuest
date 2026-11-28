@@ -1,4 +1,4 @@
-param([switch]$SetupOnly, [switch]$Hybrid)
+param([switch]$SetupOnly, [switch]$Hybrid, [ValidateRange(1024,65535)][int]$BackendPort=8000)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $projectRoot
@@ -44,26 +44,27 @@ try {
         }
     }
     if ($SetupOnly) { Write-Host 'Free local AI setup is ready.'; return }
+    $backendUrl = "http://127.0.0.1:$BackendPort"
     $backendReady = $false
     try {
-        $backendHealth = Invoke-RestMethod -Uri 'http://127.0.0.1:8000/health' -TimeoutSec 2
-        if ($backendHealth.ai_provider -ne $providerMode) { throw 'Another backend is already using port 8000. Stop it, then run this script again.' }
+        $backendHealth = Invoke-RestMethod -Uri "$backendUrl/health" -TimeoutSec 2
+        if ($backendHealth.ai_provider -ne $providerMode) { throw "Another backend is already using port $BackendPort. Choose a different -BackendPort or stop it first." }
         $backendReady = $true
     } catch {
         if ($_.Exception.Message -like 'Another backend*') { throw }
     }
     if (-not $backendReady) {
-        Start-Process -FilePath $pythonPath -ArgumentList '-m','uvicorn','backend.main:app','--host','127.0.0.1','--port','8000' -WorkingDirectory $projectRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $dataRoot 'backend.stdout.log') -RedirectStandardError (Join-Path $dataRoot 'backend.stderr.log') | Out-Null
+        Start-Process -FilePath $pythonPath -ArgumentList '-m','uvicorn','backend.main:app','--host','127.0.0.1','--port',"$BackendPort" -WorkingDirectory $projectRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $dataRoot "backend-$BackendPort.stdout.log") -RedirectStandardError (Join-Path $dataRoot "backend-$BackendPort.stderr.log") | Out-Null
         for ($attempt = 0; $attempt -lt 30; $attempt++) {
             try {
-                $backendHealth = Invoke-RestMethod -Uri 'http://127.0.0.1:8000/health' -TimeoutSec 2
+                $backendHealth = Invoke-RestMethod -Uri "$backendUrl/health" -TimeoutSec 2
                 if ($backendHealth.ai_provider -eq $providerMode) { $backendReady = $true; break }
             } catch {}
             Start-Sleep -Seconds 1
         }
     }
     if (-not $backendReady) { throw 'The local QuizQuest backend could not start. See the backend logs in local QuizQuest data.' }
-    & $pythonPath -c "from quizquest.database import Database; from quizquest.engine import GameEngine; e=GameEngine(Database()); e.set_setting('backend_url','http://127.0.0.1:8000'); e.set_setting('ai_enabled',True)"
+    & $pythonPath -c "from quizquest.database import Database; from quizquest.engine import GameEngine; e=GameEngine(Database()); e.set_setting('backend_url','$backendUrl'); e.set_setting('ai_enabled',True)"
     & $pythonPath -m desktop.main
 }
 finally { Pop-Location }

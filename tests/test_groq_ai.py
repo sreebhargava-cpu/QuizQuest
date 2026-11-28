@@ -8,6 +8,8 @@ from backend.groq_ai import GroqProvider, cloud_key_available
 from backend.hybrid_ai import HybridProvider
 from backend.refills import RefillService
 from quizquest.database import Database
+from backend.main import create_app
+from fastapi.testclient import TestClient
 from tests.test_local_ai import local_provider
 
 
@@ -89,3 +91,19 @@ def test_groq_quota_failure_falls_back_to_local_and_counts_attempt(tmp_path, mon
     assert service.run_once() and service.job(job["id"])["state"] == "ready"
     with db.connect() as conn:
         assert conn.execute("SELECT batches FROM hybrid_cloud_budget").fetchone()[0] == 1
+
+
+def test_dedicated_backend_pool_and_health_do_not_expose_credentials(tmp_path, monkeypatch):
+    pool = tmp_path / "pool.db"
+    desktop = tmp_path / "desktop.db"
+    monkeypatch.setenv("QUIZQUEST_DB", str(desktop))
+    monkeypatch.setenv("QUIZQUEST_BACKEND_DB", str(pool))
+    monkeypatch.setenv("QUIZQUEST_AI_PROVIDER", "hybrid")
+    monkeypatch.setenv("QUIZQUEST_CLOUD_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "private-test-key")
+    with TestClient(create_app(auto_worker=False)) as api:
+        health = api.get("/health")
+        assert health.json()["cloud_provider"] == "groq" and health.json()["cloud_configured"]
+        assert "private-test-key" not in health.text
+        assert api.app.state.engine.db.path == str(pool)
+    assert pool.exists() and not desktop.exists()

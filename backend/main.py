@@ -15,6 +15,7 @@ from quizquest.engine import GameEngine, PoolExhausted
 from quizquest.models import Question
 from quizquest.worlds import WORLD_BY_ID
 from backend.refills import RefillService
+from backend.groq_ai import cloud_provider_name, cloud_key_available
 
 load_dotenv()
 bearer = HTTPBearer(auto_error=False)
@@ -60,7 +61,7 @@ class LoginRefill(BaseModel):
 def create_app(db_path=None, *, demo=None, provider_factory=None, auto_worker=None):
     @asynccontextmanager
     async def lifespan(app):
-        app.state.engine = GameEngine(Database(db_path, demo=demo))
+        app.state.engine = GameEngine(Database(db_path or os.getenv("QUIZQUEST_BACKEND_DB"), demo=demo))
         app.state.refills = RefillService(app.state.engine.db, provider_factory)
         run_worker = auto_worker if auto_worker is not None else os.getenv("QUIZQUEST_INLINE_WORKER", "1") == "1"
         if run_worker:
@@ -94,7 +95,10 @@ def create_app(db_path=None, *, demo=None, provider_factory=None, auto_worker=No
 
     @app.get("/health")
     def health(request: Request):
-        return {"status": "ok", "version": "0.4.0", "ai_configured": request.app.state.refills.configured, "ai_provider": request.app.state.refills.provider}
+        provider = request.app.state.refills.provider
+        return {"status": "ok", "version": "0.4.0", "ai_configured": request.app.state.refills.configured, "ai_provider": provider,
+                "cloud_provider": cloud_provider_name() if provider == "hybrid" else None,
+                "cloud_configured": cloud_key_available() if provider == "hybrid" else False}
 
     @app.post("/v1/players", status_code=201)
     def new_player(body: NewPlayer, request: Request):
