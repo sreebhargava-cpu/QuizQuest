@@ -18,6 +18,8 @@ The runtime and models stay under `%LOCALAPPDATA%/QuizQuest/ollama` and `%LOCALA
 powershell -ExecutionPolicy Bypass -File scripts/start_free.ps1 -SetupOnly
 ```
 
+In Settings, **Connect AI & prepare questions** completes when the first unseen question is ready. While preparing an adventure, the app shows the ready count and offers **Start with ready questions** for a shorter round. Generation continues in the background. Daily and boss challenges keep their full question counts.
+
 The standalone Windows game in `QuizQuest-Windows.zip` can connect to that same local backend. Keep `_internal` next to `QuizQuest.exe`. The executable does not contain the multi-GB models; the setup script installs them separately.
 
 ## Already have Ollama?
@@ -84,7 +86,7 @@ The version-two schema preserves earlier answers and exposures, retires legacy s
 
 ## API and optional deployment
 
-Health and documentation: <http://127.0.0.1:8000/health> and <http://127.0.0.1:8000/docs>. Health identifies the selected provider; successful generation also requires its local models/server to be ready. `POST /v1/players` issues an anonymous bearer token once, `/v1/me/seen` syncs exposures, `/v1/stream` supplies unseen content and queues refills, and `/v1/refills/{id}` polls durable work. Session, answer, profile, and collection routes remain available. Tokens are hashed server-side. Public question packs include answers for offline learning, so this is not a secure examination system.
+Health and documentation: <http://127.0.0.1:8000/health> and <http://127.0.0.1:8000/docs>. Health identifies the selected provider; successful generation also requires its local models/server to be ready. `POST /v1/players` issues an anonymous bearer token once, `/v1/me/seen` syncs exposures, `/v1/stream` supplies unseen content and queues refills, and `/v1/refills/{id}` polls durable work and delivers approved questions before the batch finishes. Polling does not enqueue more work. Session, answer, profile, and collection routes remain available. Tokens are hashed server-side. Public question packs include answers for offline learning, so this is not a secure examination system.
 
 The API runs a worker by default. To use a dedicated worker, set `QUIZQUEST_INLINE_WORKER=0` and run `python -m backend.worker`. A direct batch can be requested with `python -m backend.worker --once --world space --age 10`. Failed jobs have cooldowns and leases recover stale work. A remote deployment needs HTTPS, rate limiting, backups, protected configuration, and an appropriate content policy. No production hosting service is deployed by these scripts.
 

@@ -65,6 +65,16 @@ class RefillService:
             row = conn.execute("SELECT * FROM refill_jobs WHERE id=?", (job_id,)).fetchone()
             return self.public_job(row) if row else None
 
+    def progress(self, player_id, job_id):
+        """Read-only partial delivery; polling must not enqueue another generation job."""
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM refill_jobs WHERE id=?", (job_id,)).fetchone()
+            if not row:
+                return None
+            age = conn.execute("SELECT age FROM players WHERE id=?", (player_id,)).fetchone()[0]
+        questions = self.stock(player_id, [row["world"]], age, row["difficulty"])
+        return {**self.public_job(row), "available": len(questions), "questions": questions[:40]}
+
     def stream(self, player_id, worlds, difficulty, desired=10, limit=40):
         with self.db.connect() as conn:
             age = conn.execute("SELECT age FROM players WHERE id=?", (player_id,)).fetchone()[0]

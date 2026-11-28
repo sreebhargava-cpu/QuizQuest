@@ -93,9 +93,11 @@ class QuestionStreamClient:
         while not cancelled():
             batch = self.request("POST", "/v1/stream", {"worlds": worlds, "difficulty": difficulty, "desired": desired}, identity["token"])
             added += self.import_questions(batch["questions"])
+            available = self.available(worlds)
+            progress(f"{available} fresh questions ready. More discoveries are being checked on your computer…")
             if wait and not batch.get("configured", False):
                 raise ValueError((batch.get("refill") or {}).get("error") or "Start the free local AI backend with Ollama, then retry. Cached unseen questions remain playable.")
-            if self.available(worlds) >= desired:
+            if available >= desired:
                 return added
             job = batch.get("refill") or {}
             if job.get("state") in ("failed", "unconfigured"):
@@ -104,11 +106,16 @@ class QuestionStreamClient:
                 return added
             if time.monotonic() >= deadline:
                 raise ValueError("Fresh questions are still being prepared. Try again shortly; the backend keeps the generation job and your history.")
-            progress("Researching new facts, checking answers, and rejecting repeats…")
             # Poll a durable job without repeatedly asking for another paid generation batch.
             if job.get("id"):
                 while not cancelled() and time.monotonic() < deadline:
                     state = self.request("GET", "/v1/refills/" + job["id"], token=identity["token"])
+                    added += self.import_questions(state.get("questions", []))
+                    available = self.available(worlds)
+                    phase = "Waiting for the current AI job" if state["state"] == "queued" else "Checking more discoveries"
+                    progress(f"{available} fresh questions ready. {phase}; local generation can take several minutes.")
+                    if available >= desired:
+                        return added
                     if state["state"] == "failed":
                         raise ValueError(state.get("error") or "No new questions passed the checks. Please retry.")
                     if state["state"] == "ready":

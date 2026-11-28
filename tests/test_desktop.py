@@ -63,3 +63,45 @@ def test_empty_ai_desktop_waits_for_generated_content_then_starts(tmp_path, monk
     assert window.session_data["target"] == 1
     window.close()
     app.processEvents()
+
+
+def test_settings_connection_returns_after_first_ready_question(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    game = GameEngine(Database(tmp_path / "empty.db", demo=False))
+    window = MainWindow(game)
+    window.show(); window.navigate("settings")
+    def fake_refill(client, worlds, difficulty, desired, wait, progress, cancelled):
+        assert desired == 1
+        progress("0 fresh questions ready. Checking discoveries…")
+        BatchPipeline(game.db, ResearchProvider()).refill(size=1)
+        return 1
+    monkeypatch.setattr(QuestionStreamClient, "refill", fake_refill)
+    window.download_pack()
+    for _ in range(300):
+        QTest.qWait(10)
+        if not window.jobs:
+            break
+    assert not window.jobs and window.download_button.isEnabled()
+    assert "1 fresh" in window.pack_status.text()
+    assert game.profile(window.player_id)["total"] == 0
+    window.close(); app.processEvents()
+
+
+def test_preparation_can_start_partial_adventure_without_shortening_daily(game, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow(game)
+    window.show()
+    for _ in range(16):
+        game.start(window.player_id, world="space", count=1)
+    window.refresh()
+    window.pending_launch = {"world": "space", "count": 5}
+    window.navigate("preparing"); app.processEvents()
+    assert window.play_ready.isVisible()
+    assert "2 ready questions" in window.play_ready.text()
+    QTest.mouseClick(window.play_ready, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert window.current_page == "quiz" and window.session_data["target"] == 2
+    window.pending_launch = {"mode": "daily"}
+    window.navigate("preparing"); app.processEvents()
+    assert window.play_ready.isHidden()
+    window.close(); app.processEvents()

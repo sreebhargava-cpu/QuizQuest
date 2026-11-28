@@ -255,3 +255,27 @@ def test_no_citation_research_fails_closed(monkeypatch):
     with pytest.raises(ValueError, match="citations"):
         provider.discover("space", 1, 10, [], 8, 1)
     provider.close()
+
+
+def test_client_receives_approved_questions_before_refill_job_finishes(tmp_path):
+    local = GameEngine(Database(tmp_path / "local.db", demo=False))
+    player = local.create_player()["id"]
+    app = create_app(tmp_path / "server.db", demo=False, provider_factory=ResearchProvider, auto_worker=False)
+    with TestClient(app, base_url="http://localhost") as api:
+        class PartialClient(QuestionStreamClient):
+            inserted = False
+            def request(self, method, path, body=None, token=None):
+                if path.startswith("/v1/refills/") and not self.inserted:
+                    self.inserted = True
+                    with app.state.engine.db.connect(write=True) as conn:
+                        conn.execute("UPDATE refill_jobs SET state='running' WHERE id=?", (path.rsplit("/", 1)[1],))
+                    BatchPipeline(app.state.engine.db, ResearchProvider()).refill(size=1)
+                return super().request(method, path, body, token)
+        client = PartialClient(local, player, "http://localhost", api)
+        messages = []
+        assert client.refill(["space"], desired=1, wait=True, progress=messages.append) == 1
+        assert client.available(["space"]) == 1
+        assert any("1 fresh" in message for message in messages)
+        with app.state.engine.db.connect() as conn:
+            jobs = conn.execute("SELECT state FROM refill_jobs").fetchall()
+            assert len(jobs) == 1 and jobs[0][0] == "running"

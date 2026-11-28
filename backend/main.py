@@ -128,7 +128,7 @@ def create_app(db_path=None, *, demo=None, provider_factory=None, auto_worker=No
 
     @app.get("/v1/refills/{job_id}")
     def refill_job(job_id: str, request: Request, pid=Depends(player)):
-        job = request.app.state.refills.job(job_id)
+        job = request.app.state.refills.progress(pid, job_id)
         if not job:
             raise HTTPException(404, "Refill job not found")
         return job

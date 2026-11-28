@@ -265,6 +265,9 @@ class MainWindow(QMainWindow):
         inside.addWidget(label("Finding something you haven't seen before…", "section", True))
         self.preparing_status = label("Connecting to your AI backend…", "subtitle", True)
         inside.addWidget(self.preparing_status)
+        self.play_ready = button("Start with ready questions", self.start_ready, "primary")
+        inside.addWidget(self.play_ready)
+        self.update_ready_button()
         inside.addWidget(label("Your question history is remembered across adventures. We won't fill this journey with old questions.", "muted", True))
         self.retry_refill = button("Try again", self.retry_generation, "primary"); self.retry_refill.hide(); inside.addWidget(self.retry_refill)
         inside.addWidget(button("AI connection settings", lambda: self.navigate("settings"), "link"))
@@ -276,6 +279,33 @@ class MainWindow(QMainWindow):
         if self.pending_job and self.pending_job in self.jobs:
             self.pending_job.requestInterruption()
         self.pending_job = None
+
+    def ready_count(self, worlds):
+        with self.engine.db.connect() as conn:
+            return sum(q["world"] in worlds for q in self.engine._eligible(conn, self.player_id))
+
+    def update_ready_button(self):
+        kwargs = self.pending_launch
+        if kwargs is None or kwargs.get("mode", "adventure") not in ("adventure", "surprise"):
+            self.play_ready.hide(); return
+        worlds = [kwargs["world"]] if kwargs.get("world") else [w["id"] for w in self.profile["worlds"] if w["unlocked"]]
+        count = min(kwargs.get("count", 5), self.ready_count(worlds))
+        self.play_ready.setText(f"Start with {count} ready question{'s' if count != 1 else ''}  →")
+        self.play_ready.setVisible(count > 0)
+
+    def start_ready(self):
+        if self.pending_launch is None:
+            return
+        kwargs = dict(self.pending_launch)
+        if kwargs.get("mode", "adventure") not in ("adventure", "surprise"):
+            return
+        worlds = [kwargs["world"]] if kwargs.get("world") else [w["id"] for w in self.profile["worlds"] if w["unlocked"]]
+        count = min(kwargs.get("count", 5), self.ready_count(worlds))
+        if not count:
+            return
+        kwargs["count"] = count
+        self.cancel_waiting()
+        self.start_cached(kwargs)
 
     def retry_generation(self):
         kwargs = self.pending_launch
@@ -295,8 +325,13 @@ class MainWindow(QMainWindow):
         job.start()
 
     def refill_status(self, job, message):
+        if job.player_id != self.player_id:
+            return
         if job is self.pending_job and self.current_page == "preparing":
             self.preparing_status.setText(message)
+            self.update_ready_button()
+        elif job is self.pending_job and self.current_page == "settings":
+            self.pack_status.setText(message)
 
     def refill_loaded(self, job, count):
         if job.player_id != self.player_id:
@@ -306,13 +341,15 @@ class MainWindow(QMainWindow):
             self.pending_job = None; self.pending_launch = None
             self.start_cached(kwargs)
         elif self.current_page == "settings":
-            self.pack_finished(f"AI connected. Added {count} fresh questions; future refills run automatically as you play.")
+            ready = self.ready_count(job.worlds)
+            self.pack_finished(f"AI connected. {ready} fresh questions ready. Explore a world to play; more questions prepare in the background.")
 
     def refill_failed(self, job, message):
         if job.player_id != self.player_id:
             return
         if job is self.pending_job and self.current_page == "preparing":
             self.preparing_status.setText(message); self.retry_refill.show()
+            self.update_ready_button()
         elif self.current_page == "settings":
             self.pack_finished(message)
 
@@ -546,8 +583,8 @@ class MainWindow(QMainWindow):
             self.pack_status.setText(str(exc)); return
         self.engine.set_setting("backend_url", url)
         self.ai_enabled = True; self.engine.set_setting("ai_enabled", True)
-        self.download_button.setEnabled(False); self.pack_status.setText("AI is researching and checking fresh questions. This may take a minute…")
-        self.begin_refill(["space"], desired=5, wait=True)
+        self.download_button.setEnabled(False); self.pack_status.setText("Connecting and preparing your first question. Local generation can take several minutes…")
+        self.begin_refill(["space"], desired=1, wait=True)
 
     def pack_finished(self, message):
         if self.current_page == "settings":
