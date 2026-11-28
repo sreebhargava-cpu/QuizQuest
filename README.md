@@ -37,7 +37,7 @@ In another terminal, run `.\.venv\Scripts\python.exe -m desktop.main`. The `.env
 
 ## Where fresh knowledge comes from
 
-Local AI proposes a new educational search direction using the world's topic and previously covered concepts. QuizQuest searches English Wikipedia's public API, retrieves real article excerpts, and asks the local model to extract new facts. Each extracted fact must include a supporting evidence sentence actually present in the fetched article and its exact source URL. Invented quotations and source URLs are discarded. No paid search API is used.
+Local AI proposes a new educational search direction using the world's topic and previously covered concepts. QuizQuest searches English Wikipedia's public API with a subject anchor, checks article titles/categories for world relevance, and rejects entertainment, fiction, and prediction pages before extracting facts. A subject-specific fallback query handles poor search results. Each extracted fact must include a supporting evidence sentence actually present in a retrieved article and its exact source URL. Invented quotations and source URLs are discarded. No paid search API is used.
 
 Internet access is still used for new source articles and the initial downloads. Once generated, unseen questions are cached locally for disconnected play. If that cache runs out, the game requests new content rather than recycling old questions. Wikipedia is community-edited; local models can make mistakes, so explanations include source links and automated checks do not claim human certification.
 
@@ -48,7 +48,7 @@ The optional OpenAI provider uses its own cited web-research path. It is selecte
 1. Count unseen, age-eligible questions for this explorer, rather than the global database size.
 2. When stock gets low, create a durable refill job. Concurrent requests share work, and only one generation batch runs at a time.
 3. Discover new source facts automatically. There is no finite source-fact file or all-time question-count ceiling in normal play.
-4. Generate four-option questions with grounded answers and explanations. Validate their structure, distinct options, age range, and answer agreement.
+4. In free local mode, turn a short source sentence into a four-choice **Complete the discovery** question. AI selects a missing fact and supplies three wrong options; code preserves the source wording, inserts the exact correct answer, and shuffles the options. The explanation reveals the original attributed sentence. Validate structure, distinct options, age range, and answer agreement. This avoids small-model wording and answer-copying errors.
 5. Run a separate local-model check for evidence support, answer uniqueness, ambiguity, and suitability. Malformed model output fails closed.
 6. Check normalized question fingerprints, stable concept labels, exact supporting knowledge, and semantic embeddings against the historical corpus. Nearby questions undergo a meaning comparison to reject rewordings of the same tested fact. Related but different facts are allowed.
 7. Publish passing questions automatically and refill again as players consume them. `QUIZQUEST_HUMAN_REVIEW=1` can hold candidates for optional editorial approval.

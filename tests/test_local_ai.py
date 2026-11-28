@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from backend.ai import BatchPipeline, CHECK_SCHEMA
-from backend.local_ai import OllamaProvider, validate_shape
+from backend.local_ai import OllamaProvider, validate_shape, relevant_article
 from backend.providers import create_provider, provider_configured
 from backend.refills import RefillService
 from quizquest.database import Database
@@ -36,11 +36,12 @@ def local_provider(monkeypatch, *, evidence_valid=True, installed=True):
         if "query" in props:
             result = {"query": "Galilean moons"}
         elif "facts" in props:
-            result = {"facts": [{"statement": "Europa is a moon of Jupiter.", "answer": "Jupiter", "concept_id": "europa:parent-planet", "topic": "Moons", "source_url": "https://en.wikipedia.org/wiki/Europa_(moon)", "evidence": evidence if evidence_valid else "This invented sentence is not present in the source article."}]}
+            result = {"facts": [{"answer": "Jupiter", "concept_id": "europa:parent-planet", "topic": "Moons", "source_url": "https://en.wikipedia.org/wiki/Europa_(moon)", "evidence": evidence if evidence_valid else "This invented sentence is not present in the source article."}]}
         elif "questions" in props:
             facts = json.loads(body["messages"][1]["content"])
             assert facts[0]["source_excerpt"] == evidence
-            result = {"questions": [{"fact_id": facts[0]["id"], "prompt": "Which planet does the moon Europa orbit?", "options": ["Jupiter", "Mars", "Venus", "Earth"], "answer": 0, "explanation": "Europa is a moon of Jupiter.", "fact": "Europa is one of Jupiter's Galilean moons."}]}
+            assert facts[0]["correct_answer"] == "Jupiter"
+            result = {"questions": [{"fact_index": 0, "distractors": ["Mars", "Venus", "Earth"]}]}
         elif "valid" in props:
             payload = json.loads(body["messages"][1]["content"])
             assert payload["evidence"]["source_excerpt"] == evidence
@@ -53,7 +54,7 @@ def local_provider(monkeypatch, *, evidence_valid=True, installed=True):
         assert request.url.host == "en.wikipedia.org" and "authorization" not in request.headers
         if request.url.params.get("list") == "search":
             return httpx.Response(200, json={"query": {"search": [{"pageid": 123}]}})
-        return httpx.Response(200, json={"query": {"pages": [{"title": "Europa (moon)", "fullurl": "https://en.wikipedia.org/wiki/Europa_(moon)", "extract": evidence}]}})
+        return httpx.Response(200, json={"query": {"pages": [{"title": "Europa (moon)", "fullurl": "https://en.wikipedia.org/wiki/Europa_(moon)", "extract": evidence, "categories": [{"title": "Category:Galilean moons"}]}]}})
     provider.sources = httpx.Client(transport=httpx.MockTransport(source))
     return provider, requests
 
@@ -68,6 +69,10 @@ def test_free_local_end_to_end_without_api_key(tmp_path, monkeypatch):
     with db.connect() as conn:
         row = conn.execute("SELECT payload,embedding_model FROM questions").fetchone()
         assert json.loads(row["payload"])["source_title"] == "Wikipedia · Europa (moon)"
+        q = json.loads(row["payload"])
+        assert q["options"][q["answer"]] == "Jupiter"
+        assert q["prompt"] == "Complete the discovery:\nEuropa is one of the four Galilean moons of _____."
+        assert q["explanation"] == "Europa is one of the four Galilean moons of Jupiter."
         assert row["embedding_model"].startswith("ollama:")
     provider.close()
 
@@ -122,3 +127,11 @@ def test_local_failure_does_not_fall_back_to_paid_provider(tmp_path, monkeypatch
     assert service.run_once()
     assert service.job(job["id"])["state"] == "failed"
     assert "Ollama" in service.job(job["id"])["error"]
+
+
+def test_space_sources_reject_entertainment_and_require_subject_evidence():
+    assert not relevant_article("space", {"title": "Us (British TV series)", "categories": [{"title": "Category:British television series"}]})
+    assert not relevant_article("space", {"title": "King for a Day", "categories": [{"title": "Category:Rock albums"}]})
+    assert not relevant_article("space", {"title": "Star Wars", "categories": [{"title": "Category:Science fiction films"}]})
+    assert relevant_article("space", {"title": "Jupiter", "categories": [{"title": "Category:Gas giant planets"}]})
+    assert relevant_article("space", {"title": "Stellar evolution", "categories": []})
